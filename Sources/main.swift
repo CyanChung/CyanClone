@@ -317,6 +317,10 @@ struct CyanCloneApp: App {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 Cyan Clone") { AboutPanel.show() }
             }
+            CommandGroup(replacing: .help) {
+                Button("Cyan Clone 帮助") { HelpPanel.show() }
+                    .keyboardShortcut("?", modifiers: .command)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("添加硬盘…") {
                     library.chooseVolumesToScan()
