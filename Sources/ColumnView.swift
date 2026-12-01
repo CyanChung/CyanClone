@@ -178,6 +178,9 @@ private struct ColumnResizer: View {
 struct FinderIconView: View {
     @EnvironmentObject var lib: LibraryStore
 
+    @State private var frames: [Node.ID: CGRect] = [:]
+    @State private var marqueeRect: CGRect?
+
     private var items: [Node] {
         guard let folder = lib.currentFolder else { return [] }
         return lib.visibleChildren(of: folder)
@@ -186,26 +189,39 @@ struct FinderIconView: View {
     private let columns = [GridItem(.adaptive(minimum: 108, maximum: 160), spacing: 8)]
 
     var body: some View {
-        ScrollView {
-            let list = items
-            if list.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 30, weight: .ultraLight))
-                        .foregroundStyle(.quaternary)
-                    Text(lib.currentFolder?.truncated == true ? "索引到这一层为止" : "此文件夹是空的")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 80)
-            } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                    ForEach(list) { node in
-                        cell(node)
+        GeometryReader { geo in
+            ScrollView {
+                let list = items
+                if list.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 30, weight: .ultraLight))
+                            .foregroundStyle(.quaternary)
+                        Text(lib.currentFolder?.truncated == true ? "索引到这一层为止" : "此文件夹是空的")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
+                    .frame(minHeight: geo.size.height, alignment: .top)
+                } else {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+                        ForEach(list) { node in
+                            cell(node)
+                        }
+                    }
+                    .padding(14)
+                    // 撑满可视高度：空白处也能拉出选框
+                    .frame(maxWidth: .infinity,
+                           minHeight: geo.size.height,
+                           alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .marqueeSelect(ordered: list,
+                                   frames: frames,
+                                   rect: $marqueeRect,
+                                   selection: lib.selectedNodes) { lib.replaceSelection($0) }
+                    .onPreferenceChange(ItemFramesKey.self) { frames = $0 }
                 }
-                .padding(14)
             }
         }
     }
@@ -256,6 +272,7 @@ struct FinderIconView: View {
             Button("复制名称") { lib.copyName(node) }
             Button("复制路径") { lib.copyPath(node) }
         }
+        .trackFrame(node.id)
         .help("\(node.name)\n\(node.kindName)")
     }
 }

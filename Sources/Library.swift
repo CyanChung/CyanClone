@@ -39,14 +39,31 @@ final class LibraryStore: ObservableObject {
         rangeAnchor = node
     }
 
+    /// 框选（橡皮筋）：直接把选区替换成命中的那批（⌘ 时由调用方合并）
+    func replaceSelection(_ nodes: [Node]) {
+        let same = nodes.count == selectedNodes.count
+            && Set(nodes.map { $0.id }) == Set(selectedNodes.map { $0.id })
+        guard !same else { return }          // 避免拖动时每帧都刷新界面
+        selectedNodes = nodes
+        if let first = nodes.first { rangeAnchor = first }
+    }
+
     /// 列表 / 分栏 / 图标里的点击选择：
     /// 普通点 = 单选；⌘ 点 = 增减一项；⇧ 点 = 从锚点连选一段
     func pick(_ node: Node, in order: [Node], additive: Bool, range: Bool) {
-        if range, let anchor = rangeAnchor,
-           let a = order.firstIndex(where: { $0.id == anchor.id }),
-           let b = order.firstIndex(where: { $0.id == node.id }) {
-            selectedNodes = a <= b ? Array(order[a...b]) : Array(order[b...a])
-            return
+        if range {
+            // 有锚点就从锚点连到这一项；没有锚点（本次第一下）就和 Finder 一样从头连到这儿
+            if let anchor = rangeAnchor,
+               let a = order.firstIndex(where: { $0.id == anchor.id }),
+               let b = order.firstIndex(where: { $0.id == node.id }) {
+                selectedNodes = a <= b ? Array(order[a...b]) : Array(order[b...a])
+                return
+            }
+            if let b = order.firstIndex(where: { $0.id == node.id }) {
+                selectedNodes = Array(order[0...b])
+                rangeAnchor = node
+                return
+            }
         }
         if additive {
             if let idx = selectedNodes.firstIndex(where: { $0.id == node.id }) {

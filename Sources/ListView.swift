@@ -7,6 +7,8 @@ struct FinderListView: View {
     @EnvironmentObject var lib: LibraryStore
 
     @State private var expanded: Set<Node.ID> = []
+    @State private var frames: [Node.ID: CGRect] = [:]
+    @State private var marqueeRect: CGRect?
     @State private var hovered: Node.ID?
     @FocusState private var focused: Bool
 
@@ -42,19 +44,31 @@ struct FinderListView: View {
             if items.isEmpty {
                 emptyPlaceholder
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(items) { row in
-                            rowView(row, all: items)
+                GeometryReader { geo in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(items) { row in
+                                rowView(row, all: items)
+                            }
                         }
-                    }
-                    .padding(.bottom, 12)
-                }
-                .background(
-                    Color.clear
+                        .padding(.bottom, 12)
+                        // 撑满可视高度：这样在空白处也能拉出选框（Finder 就是这样）
+                        .frame(maxWidth: .infinity,
+                               minHeight: geo.size.height,
+                               alignment: .top)
                         .contentShape(Rectangle())
-                        .onTapGesture { lib.clearSelection() }
-                )
+                        .marqueeSelect(ordered: items.map(\.node),
+                                       frames: frames,
+                                       rect: $marqueeRect,
+                                       selection: lib.selectedNodes) { lib.replaceSelection($0) }
+                        .onPreferenceChange(ItemFramesKey.self) { frames = $0 }
+                    }
+                    .background(
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { lib.clearSelection() }
+                    )
+                }
             }
         }
         .focusable()
@@ -211,6 +225,7 @@ struct FinderListView: View {
             lib.columnChain = []
             focused = true
         })
+        .trackFrame(node.id)
         .contextMenu { contextMenu(for: node) }
         .help(node.truncated && node.isFolder ? "已到达索引深度，未继续展开" : node.name)
     }
