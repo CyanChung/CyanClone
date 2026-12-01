@@ -34,7 +34,7 @@ enum CLI {
         }
 
         var path: String?
-        var depth = 3
+        var depth = 5
         var out: String?
 
         var i = 1

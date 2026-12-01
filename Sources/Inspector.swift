@@ -98,7 +98,7 @@ struct InspectorView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
                         .font(.system(size: 10))
-                    Text("已到索引深度（3 级），此项内部未展开。")
+                    Text("已到索引深度（\(indexedDepth) 级），此项内部未展开。")
                         .font(.system(size: 10.5))
                 }
                 .foregroundStyle(.secondary)
@@ -153,6 +153,11 @@ struct InspectorView: View {
             return "未索引（深度上限）"
         }
         return "\(Fmt.count(node.childCount)) 项"
+    }
+
+    /// 当前这块盘扫描时用的深度，用于提示文案
+    private var indexedDepth: Int {
+        lib.selectedVolume?.maxDepth ?? lib.defaultDepth
     }
 
     private func depthText(for node: Node) -> String {

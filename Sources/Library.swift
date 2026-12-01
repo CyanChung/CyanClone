@@ -6,6 +6,9 @@ import SwiftUI
 @MainActor
 final class LibraryStore: ObservableObject {
 
+    /// 新盘 / 新文件夹的默认索引深度（设置里改过则以设置为准）
+    static let defaultScanDepth = 5
+
     @Published private(set) var volumes: [Volume] = []
     @Published var selectedVolumeID: Volume.ID? {
         didSet {
@@ -100,10 +103,10 @@ final class LibraryStore: ObservableObject {
         didSet { UserDefaults.standard.set(screen.rawValue, forKey: "Screen") }
     }
 
-    /// 新扫描默认深度（1…8），默认 3
+    /// 新扫描默认深度（1…8），默认 5
     @Published var defaultDepth: Int = {
         let saved = UserDefaults.standard.integer(forKey: "DefaultDepth")
-        return saved >= 1 && saved <= 8 ? saved : 3
+        return saved >= 1 && saved <= 8 ? saved : LibraryStore.defaultScanDepth
     }() {
         didSet {
             defaultDepth = min(max(defaultDepth, 1), 8)

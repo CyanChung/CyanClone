@@ -63,10 +63,10 @@ enum Scanner {
 
     /// - Parameters:
     ///   - url: 硬盘根或盘里某个文件夹
-    ///   - depth: 索引层数，3 表示：根 → 一级 → 二级 → 三级（三级文件夹不再展开）
+    ///   - depth: 索引层数，5 表示：根 → 一级 … → 五级（五级文件夹不再展开）
     ///   - progress: 每扫描约 400 个条目回调一次（累计数量）
     static func scanVolume(at url: URL,
-                           depth: Int = 3,
+                           depth: Int = 5,
                            progress: @escaping (Int) -> Void = { _ in }) -> Result {
         let levels = min(max(depth, minDepth), maxDepthLimit)
         let ctx = Ctx()

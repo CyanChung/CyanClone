@@ -239,7 +239,7 @@ struct FinderListView: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
             if lib.currentFolder?.truncated == true {
-                Text("索引固定记录 3 级目录，更深的层级不会被保存。")
+                Text("索引记录到第 \(lib.selectedVolume?.maxDepth ?? lib.defaultDepth) 级，更深的层级不会被保存。")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
             }

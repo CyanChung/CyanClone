@@ -84,7 +84,7 @@ struct ScanDepthSheet: View {
     }
 
     private var explain: some View {
-        Text("3 级 = 盘根 → 一级 → 二级 → 三级。深度越大，能翻到的层数越多，索引里的条目也越多。\n只记录目录名、文件名、大小和修改时间，不复制也不改动盘上的任何东西。")
+        Text("\(depth) 级 = 盘根 → 一级 … → 第 \(depth) 级（这一层不再展开）。深度越大，能翻到的层数越多，索引里的条目也越多。\n只记录目录名、文件名、大小和修改时间，不复制也不改动盘上的任何东西。")
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
