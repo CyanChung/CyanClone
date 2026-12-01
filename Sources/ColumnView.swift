@@ -52,7 +52,8 @@ struct FinderColumnView: View {
         return autoWidth(items: items)
     }
 
-    /// 像 Finder 一样，按这一列最长的名字算宽度；夹在 180–420 之间
+    /// 像 Finder 一样，按这一列最长的名字算宽度；夹在 180–560 之间
+    /// （上限放宽过：4K 素材名经常很长，420 会把名字截成省略号）
     private func autoWidth(items: [Node]) -> CGFloat {
         let font = NSFont.systemFont(ofSize: 12.5)
         let iconW: CGFloat = 16
@@ -66,7 +67,7 @@ struct FinderColumnView: View {
             if node.isFolder && node.childCount > 0 { w += chevronW }
             widest = max(widest, w)
         }
-        return min(max(widest, 180), 420)
+        return min(max(widest, 180), 560)
     }
 
     private func column(items: [Node], index: Int) -> some View {
@@ -165,7 +166,7 @@ private struct ColumnResizer: View {
                             .onChanged { g in
                                 let base = startWidth ?? currentWidth
                                 if startWidth == nil { startWidth = base }
-                                onWidthChange(min(max(base + g.translation.width, 140), 620))
+                                onWidthChange(min(max(base + g.translation.width, 140), 760))
                             }
                             .onEnded { _ in startWidth = nil }
                     )
