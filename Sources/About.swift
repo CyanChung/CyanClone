@@ -37,6 +37,9 @@ enum AboutPanel {
 }
 
 private struct AboutView: View {
+    /// 更新检查的最近结果（失败时能直接看出原因，不用翻日志）
+    @ObservedObject private var updater = UpdaterController.shared
+
     /// 发布日：写死在这里，改版时跟着版本号一起改
     private static let releaseDate = "2026.12.01"
 
@@ -89,7 +92,7 @@ private struct AboutView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .padding(.top, 18)
-            .help("从 GitHub Releases 检查是否有新版本")
+            .help(updater.lastResult.map { "上次检查：\($0)" } ?? "从 GitHub Releases 检查是否有新版本")
 
             MailRow()
                 .padding(.top, 16)

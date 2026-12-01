@@ -35,7 +35,8 @@ GitHub Releases 上的 `appcast.xml` 检查新版本，有新版就自动下载�
 2. `./build.sh` 重新编译打包 DMG。
 3. `./publish_update.sh 1.29 "本版更新说明"` —— 生成 `release/appcast.xml`（已签名）。
 4. 在 GitHub 建 release，tag 填 `v1.29`，上传这两个文件：
-   - `Cyan Clone 1.29.dmg`
+   - `CyanClone-1.31.dmg`（**文件名不能有空格**，GitHub 网页上传会把空格变成 `.`，
+     而 appcast 里写的是 `%20`，两边对不上就会 404 —— 这正是 v1.30 更新失败的原因）
    - `appcast.xml`
 5. 完成。`latest/download/appcast.xml` 自动指向本次，已装用户下次「检查更新」就能收到。
 

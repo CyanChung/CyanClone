@@ -271,6 +271,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 自检用：--import <文件> 启动后直接导入
         let args = CommandLine.arguments
+
+        // 自检用：--check 启动后立即触发一次「检查更新」（排查更新失败）
+        if args.contains("--check") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                UpdaterController.shared.checkForUpdates()
+            }
+        }
+
         if let i = args.firstIndex(of: "--import"), i + 1 < args.count {
             let url = URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath)
             if let store = LibraryStore.shared {
