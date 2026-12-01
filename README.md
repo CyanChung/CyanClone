@@ -51,7 +51,7 @@
 - **硬件信息**：扫描 / 同步时通过 IOKit 读出型号、总线（USB / PCIe / 内置）、介质（固态 / 机械）、文件系统、容量，例如 `Samsung PSSD T7 · USB · exFAT`，拔盘后依然保留。
 - **自定义名称**：卡片铅笔按钮或右键 →「重命名显示名称…」，只改 App 里显示的名字，**不会重命名硬盘本身**，留空即恢复原名。
 
-单次扫描最多收录 60 万条目，`.Spotlight-V100`、`.Trashes` 等系统噪声目录自动跳过；扫描全程在后台队列跑，界面不卡。
+单次扫描最多收录 180 万条目，`.Spotlight-V100`、`.Trashes` 等系统噪声目录自动跳过；扫描全程在后台队列跑，界面不卡。
 
 ## 导出当前结果，用 `.cyan` 整包搬家
 
@@ -152,7 +152,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
 
 ```
 Sources/
-  Scanner.swift     深度受限的扫描器（只读元数据；包体积累加；60 万条目上限）
+  Scanner.swift     深度受限的扫描器（只读元数据；包体积累加；180 万条目上限）
   Models.swift      节点 / 硬盘 / 排序模型
   Library.swift     索引库、导航、搜索、持久化
   ContentView.swift 窗口、工具栏、路径栏、搜索

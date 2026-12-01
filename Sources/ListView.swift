@@ -165,7 +165,7 @@ struct FinderListView: View {
                 .lineLimit(1)
                 .frame(width: 150, alignment: .leading)
 
-            Text(Fmt.size(node))
+            Text(lib.sizeString(for: node))
                 .font(.system(size: 11.5))
                 .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
                 .monospacedDigit()

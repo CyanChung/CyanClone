@@ -7,8 +7,16 @@ import SwiftUI
 final class LibraryStore: ObservableObject {
 
     @Published private(set) var volumes: [Volume] = []
-    @Published var selectedVolumeID: Volume.ID?
-    @Published var path: [Node] = []              // 从一级目录到当前目录
+    @Published var selectedVolumeID: Volume.ID? {
+        didSet {
+            if oldValue != selectedVolumeID { measureChildren(of: currentFolder) }
+        }
+    }
+    @Published var path: [Node] = [] {            // 从一级目录到当前目录
+        didSet {
+            if oldValue.last?.id != path.last?.id { measureChildren(of: currentFolder) }
+        }
+    }
     @Published var selectedNodeID: Node.ID?
     @Published var viewMode: ViewMode = ViewMode(rawValue: UserDefaults.standard.string(forKey: "ViewMode") ?? "") ?? .column {
         didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "ViewMode") }
@@ -434,6 +442,87 @@ final class LibraryStore: ObservableObject {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(node.name, forType: .string)
+    }
+
+    // MARK: - 按需实测文件夹真实大小
+
+    /// 实测结果（按节点 id 缓存，同名同位置的节点只测一次）
+    struct FolderMeasure {
+        var bytes: Int64
+        var items: Int
+        var complete: Bool        // false = 有子项读不了，bytes 仍只是下限
+    }
+
+    /// 索引里文件夹的 total 只累加了"已展开"的部分，深度截断后仅是下限。
+    /// 真正查看这个文件夹时，后台递归实测一次精确值。
+    @Published private(set) var exactFolders: [UUID: FolderMeasure] = [:]
+    private var measureTasks: [UUID: Task<Void, Never>] = [:]
+
+    func ensureExactSize(for node: Node) {
+        guard node.isFolder, node.partial else { return }
+        guard exactFolders[node.id] == nil, measureTasks[node.id] == nil else { return }
+        guard let url = urlFor(node),
+              FileManager.default.fileExists(atPath: url.path) else { return }
+
+        let id = node.id
+        measureTasks[id] = Task.detached(priority: .utility) { [weak self] in
+            let m = Scanner.measure(at: url)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.store(m, for: node)
+                self.measureTasks[id] = nil
+            }
+        }
+    }
+
+    /// 记下实测结果；测完整了就把真实大小写回节点并向上补差，
+    /// 这样排序、导出、硬盘池统计也都是真实值，而不只是界面显示。
+    private func store(_ m: (bytes: Int64, items: Int, complete: Bool), for node: Node) {
+        exactFolders[node.id] = FolderMeasure(bytes: m.bytes, items: m.items, complete: m.complete)
+        guard m.complete else { return }
+
+        let delta = m.bytes - node.total
+        if delta != 0 {
+            var cur: Node? = node
+            while let c = cur {
+                c.total += delta
+                cur = c.parent
+            }
+        }
+        node.partial = false
+    }
+
+    /// 列表 / 简介里统一的大小文案：已实测过就用实测值，否则用索引里记录的（可能是下限）
+    func sizeString(for node: Node) -> String {
+        if node.isFolder, let m = exactFolders[node.id] {
+            if m.complete { return Fmt.bytes(m.bytes) }
+            return "≥ \(Fmt.bytes(max(m.bytes, node.total)))"
+        }
+        return Fmt.size(node)
+    }
+
+    /// 进入一个文件夹后，把它下面"没展开"的子文件夹排队实测一遍，
+    /// 这样列表里看到的也是真实大小。数量与耗时都设上限，切换目录时取消。
+    private var childMeasureTask: Task<Void, Never>?
+
+    func measureChildren(of folder: Node?, limit: Int = 24, timeLimit: TimeInterval = 0.8) {
+        childMeasureTask?.cancel()
+        childMeasureTask = nil
+        guard let folder else { return }
+
+        let targets: [(Node, URL)] = (folder.children ?? [])
+            .filter { $0.isFolder && $0.partial && self.exactFolders[$0.id] == nil && self.measureTasks[$0.id] == nil }
+            .prefix(limit)
+            .compactMap { n in self.urlFor(n).map { (n, $0) } }
+        guard !targets.isEmpty else { return }
+
+        childMeasureTask = Task.detached(priority: .utility) { [weak self] in
+            for (node, url) in targets {
+                if Task.isCancelled { return }
+                let m = Scanner.measure(at: url, timeLimit: timeLimit)
+                await MainActor.run { [weak self] in self?.store(m, for: node) }
+            }
+        }
     }
 
     // MARK: - 排序 / 显示

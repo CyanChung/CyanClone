@@ -1,10 +1,8 @@
 import SwiftUI
 import AppKit
 
-// MARK: - 帮助窗口
+// MARK: - 帮助窗口（图示化）
 
-/// 系统默认的「帮助」要找 Help Book，没有就弹「未找到帮助」。
-/// 这里自己做一个内置教程窗口，替代那条死路。
 enum HelpPanel {
     private static var window: NSWindow?
 
@@ -18,7 +16,7 @@ enum HelpPanel {
 
     @MainActor
     private static func makeWindow() -> NSWindow {
-        let size = NSSize(width: 580, height: 640)
+        let size = NSSize(width: 600, height: 560)
         let hosting = NSHostingView(rootView: HelpView())
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                          styleMask: [.titled, .closable, .resizable],
@@ -28,106 +26,119 @@ enum HelpPanel {
         w.isReleasedWhenClosed = false
         w.backgroundColor = .windowBackgroundColor
         w.contentView = hosting
-        w.contentMinSize = NSSize(width: 480, height: 420)
+        w.contentMinSize = NSSize(width: 520, height: 430)
         return w
     }
 }
 
 private struct HelpView: View {
+    private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                header
+                // 头部
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Cyan Clone 帮助")
+                        .font(.system(size: 20, weight: .semibold))
+                    Text("把移动硬盘的「目录壳」索引到本机，拔了盘也能像 Finder 一样翻。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
 
-                section("快速上手（3 步）", [
-                    "1. 点工具栏 ＋（或 ⌘O），选中移动硬盘，点「开始扫描」",
-                    "2. 扫完会出现在左侧栏和硬盘池，可以继续加第二块、第三块盘",
-                    "3. 以后随时点进来看，不用插盘；想更新就点卡片右上角 ⟳ 同步"
-                ])
+                // 快速上手：三步图示
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("快速上手").font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 6) {
+                        step("plus.circle.fill", "选盘", "＋ 或 ⌘O")
+                        arrow
+                        step("arrow.triangle.2.circlepath", "扫描", "只读目录")
+                        arrow
+                        step("square.grid.2x2.fill", "浏览", "拔盘也能翻")
+                    }
+                }
 
-                section("索引深度（1–8 级）", [
-                    "默认 3 级：工具栏 ＋ →「默认扫描深度」可改全局默认",
-                    "单块盘：侧栏右键或卡片菜单 →「更改索引深度…」，在弹出面板里选层级",
-                    "深度越大记录越全，但大盘扫得更久、索引更大；6 级以上会先提示"
-                ])
+                // 功能一览：图标卡片
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("功能一览").font(.system(size: 13, weight: .semibold))
+                    LazyVGrid(columns: cols, spacing: 10) {
+                        card("rectangle.split.3x1.fill", "三种视图", "分栏 / 列表 / 图标")
+                        card("magnifyingglass", "跨盘搜索", "硬盘池搜全部盘")
+                        card("tablecells", "一键导出", "xlsx · csv · json · md · txt")
+                        card("shippingbox", "换电脑搬家", ".cyan 双击导入")
+                        card("arrow.down.circle", "检查更新", "关于 → 检查更新")
+                        card("lock.shield", "只读承诺", "不联网，数据不出本机")
+                    }
+                }
 
-                section("浏览与搜索", [
-                    "分栏 / 列表 / 图标三种视图，双击进文件夹，⌘[ / ⌘] 前进后退，⌘↑ 上一层",
-                    "在硬盘池搜索 = 搜全部已索引硬盘；进了某块盘只搜这块",
-                    "每条结果都标出「盘名 › 上级目录」，双击可跳到所在位置"
-                ])
-
-                section("导出与 .cyan 搬家", [
-                    "工具栏 ↑（或 ⇧⌘E）导出当前页：硬盘池 / 当前文件夹 / 搜索结果",
-                    "格式五选一：xlsx / csv / json / md / txt，字节列可直接求和",
-                    "换电脑：导出数据文件（.cyan），新机器双击或 ⇧⌘I 导入，按索引时间合并"
-                ])
-
-                section("版本更新", [
-                    "菜单栏「Cyan Clone → 关于 Cyan Clone」→ 点「检查更新」",
-                    "有新版会自动下载并安装，也可以启动时后台静默检查"
-                ])
-
-                section("快捷键", [
-                    "⌘O 添加硬盘　·　⌘[ / ⌘] 后退 / 前进　·　⌘↑ 上一层",
-                    "⇧⌘E 导出当前结果　·　⇧⌘I 导入数据文件"
-                ])
-
-                section("只读承诺", [
-                    "只读目录名、文件属性、为「包」累加体积；不复制、不修改、不删除任何文件",
-                    "不联网上传，索引只存在本机；移出索引只删本机记录"
-                ])
-
-                footer
+                // 底部
+                VStack(alignment: .leading, spacing: 5) {
+                    Divider()
+                    HStack(spacing: 6) {
+                        Image(systemName: "envelope")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        Text("有问题：finalcut@agent.qq.com")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("完整说明见项目里的 USAGE.md")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
             }
-            .padding(.horizontal, 30)
-            .padding(.vertical, 26)
+            .padding(26)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Cyan Clone 帮助")
-                .font(.system(size: 21, weight: .semibold))
-            Text("把移动硬盘的「目录壳」索引到本机，拔了盘也能像 Finder 一样翻。")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-        }
+    private var arrow: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.quaternary)
     }
 
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Divider().padding(.vertical, 4)
-            Text("还有问题：finalcut@agent.qq.com")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-            Text("完整说明见项目里的 USAGE.md")
-                .font(.system(size: 11))
+    private func step(_ icon: String, _ title: String, _ sub: String) -> some View {
+        VStack(spacing: 7) {
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.14))
+                    .frame(width: 46, height: 46)
+                Image(systemName: icon)
+                    .font(.system(size: 19))
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+            Text(sub)
+                .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private func section(_ title: String, _ lines: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.primary)
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    HStack(alignment: .top, spacing: 8) {
-                        Circle()
-                            .fill(Color.accentColor.opacity(0.6))
-                            .frame(width: 4, height: 4)
-                            .padding(.top, 6)
-                        Text(line)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+    private func card(_ icon: String, _ title: String, _ sub: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 16))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(sub)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+        )
     }
 }

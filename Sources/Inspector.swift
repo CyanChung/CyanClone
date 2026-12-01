@@ -32,11 +32,7 @@ struct InspectorView: View {
                         infoRow("种类", node.kindName)
                         infoRow("大小", sizeText(for: node))
                         if node.isFolder {
-                            if node.truncated {
-                                infoRow("包含", "未索引（深度上限）")
-                            } else {
-                                infoRow("包含", "\(Fmt.count(node.childCount)) 项")
-                            }
+                            infoRow("包含", countText(for: node))
                         }
                         infoRow("修改时间", Fmt.date(node))
                         infoRow("层级", depthText(for: node))
@@ -105,6 +101,10 @@ struct InspectorView: View {
             }
         }
         .background(.regularMaterial)
+        // 被深度截断的文件夹：选中时后台实测一次真实大小
+        .task(id: node?.id) {
+            if let node { lib.ensureExactSize(for: node) }
+        }
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
@@ -123,11 +123,28 @@ struct InspectorView: View {
     private func sizeText(for node: Node) -> String {
         if node.kind == .symlink { return "--" }
         if node.total < 0 { return "未能读取" }
+
+        // 索引里被深度截断的文件夹：换成后台实测的真实大小（见下方 .task）
+        if node.isFolder, node.partial, lib.exactFolders[node.id] != nil {
+            return lib.sizeString(for: node)
+        }
+
         guard node.total > 0 else {
             return node.isFolder ? "--" : Fmt.bytes(max(0, node.size))
         }
         let base = Fmt.bytes(node.total)
         return node.isFolder && node.partial ? "≥ \(base)" : base
+    }
+
+    private func countText(for node: Node) -> String {
+        // 没展开的文件夹：用实测到的真实条目数（子孙全算），标明"未展开"
+        if node.truncated {
+            if let m = lib.exactFolders[node.id] {
+                return "\(Fmt.count(m.items)) 项（未展开）"
+            }
+            return "未索引（深度上限）"
+        }
+        return "\(Fmt.count(node.childCount)) 项"
     }
 
     private func depthText(for node: Node) -> String {

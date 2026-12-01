@@ -7,9 +7,9 @@ enum Scanner {
     static let minDepth = 1
     static let maxDepthLimit = 8
 
-    /// 单次扫描最多收录的条目数（安全阀）。120 万约合 ~210 MB 索引、~250 MB 内存，
-    /// 足够覆盖大多数素材盘，又不至于让启动加载和搜索明显变慢。
-    static let maxNodes = 1_200_000
+    /// 单次扫描最多收录的条目数（安全阀）。180 万约合 ~315 MB 索引、~380 MB 内存，
+    /// 足够覆盖超大素材盘，又不至于让启动加载和搜索明显变慢。
+    static let maxNodes = 1_800_000
 
     /// 系统噪声目录，Finder 里也基本看不到，直接跳过
     static let skipNames: Set<String> = [
@@ -217,27 +217,46 @@ enum Scanner {
         return node
     }
 
+    // MARK: - 实测一个目录的真实大小
+
+    /// 递归实测一个目录的真实字节数与条目数（**只读元数据**，从不打开文件内容）。
+    ///
+    /// 索引按深度截断后，文件夹累加出来的 total 只是"已展开部分"，即下限（界面里显示成 `≥`）。
+    /// 用户真正查看某个文件夹时用它换算出精确值，避免显示模糊的近似值。
+    /// - Parameters:
+    ///   - timeLimit: 超过这个秒数就收手（返回 complete = false），用于列表里成批实测时避免拖太久；
+    ///                传 nil 表示走完为止（简介面板里单个查看时用）。
+    /// - Returns: bytes 真实字节数；items 条目数；complete 是否完整走完（false 表示有子项读不了或超时）
+    static func measure(at url: URL, timeLimit: TimeInterval? = nil) -> (bytes: Int64, items: Int, complete: Bool) {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .isDirectoryKey]
+        let deadline = timeLimit.map { Date().addingTimeInterval($0) }
+        var failed = false
+        guard let enumerator = FileManager.default.enumerator(
+            at: url,
+            includingPropertiesForKeys: Array(keys),
+            options: [],                       // 包（.app 等）内部也要算进去
+            errorHandler: { _, _ in failed = true; return true }
+        ) else { return (0, 0, false) }
+
+        var total: Int64 = 0
+        var items = 0
+        for case let item as URL in enumerator {
+            items += 1
+            if items % 512 == 0 {
+                if let deadline, Date() >= deadline { return (total, items, false) }
+                if items > 4_000_000 { return (total, items, false) }   // 极端情况收手
+            }
+            if let v = try? item.resourceValues(forKeys: keys), v.isRegularFile == true {
+                total += Int64(v.fileSize ?? 0)
+            }
+        }
+        return (total, items, !failed)
+    }
+
     // MARK: - 包的大小
 
     /// 递归统计包内部真实字节数；只读元数据，不打开文件内容
     private static func packageSize(_ url: URL) -> Int64 {
-        var total: Int64 = 0
-        guard let enumerator = FileManager.default.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-            options: [],
-            errorHandler: { _, _ in true }      // 遇到读不了的子项就跳过
-        ) else { return 0 }
-
-        var guardCount = 0
-        for case let item as URL in enumerator {
-            guardCount += 1
-            if guardCount > 200_000 { break }    // 极端情况下收手
-            if let v = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-               v.isRegularFile == true {
-                total += Int64(v.fileSize ?? 0)
-            }
-        }
-        return total
+        measure(at: url).bytes
     }
 }
