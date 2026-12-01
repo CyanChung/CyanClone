@@ -45,7 +45,7 @@ struct FinderListView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(items) { row in
-                            rowView(row, total: items.count)
+                            rowView(row, all: items)
                         }
                     }
                     .padding(.bottom, 12)
@@ -53,7 +53,7 @@ struct FinderListView: View {
                 .background(
                     Color.clear
                         .contentShape(Rectangle())
-                        .onTapGesture { lib.selectedNodeID = nil }
+                        .onTapGesture { lib.clearSelection() }
                 )
             }
         }
@@ -120,9 +120,9 @@ struct FinderListView: View {
 
     // MARK: 行
 
-    private func rowView(_ row: Row, total: Int) -> some View {
+    private func rowView(_ row: Row, all: [Row]) -> some View {
         let node = row.node
-        let isSelected = lib.selectedNodeID == node.id
+        let isSelected = lib.isSelected(node.id)
         let isHovered = hovered == node.id
         let canExpand = node.isFolder && node.childCount > 0
         let isExpanded = expanded.contains(node.id)
@@ -203,7 +203,11 @@ struct FinderListView: View {
         }
         .onTapGesture(count: 2) { open(node) }
         .simultaneousGesture(TapGesture(count: 1).onEnded {
-            lib.selectedNodeID = node.id
+            let flags = NSEvent.modifierFlags
+            lib.pick(node,
+                     in: all.map(\.node),
+                     additive: flags.contains(.command),
+                     range: flags.contains(.shift))
             lib.columnChain = []
             focused = true
         })
@@ -247,9 +251,9 @@ struct FinderListView: View {
         guard !items.isEmpty else { return }
         if let current = lib.selectedNodeID, let idx = items.firstIndex(where: { $0.id == current }) {
             let next = min(max(idx + delta, 0), items.count - 1)
-            lib.selectedNodeID = items[next].id
+            lib.selectOnly(items[next].node)
         } else {
-            lib.selectedNodeID = items[0].id
+            lib.selectOnly(items[0].node)
         }
     }
 
@@ -264,7 +268,7 @@ struct FinderListView: View {
         Button("复制路径") { lib.copyPath(node) }
         Divider()
         Button("显示简介") {
-            lib.selectedNodeID = node.id
+            lib.selectOnly(node)
             lib.inspectorVisible = true
         }
     }

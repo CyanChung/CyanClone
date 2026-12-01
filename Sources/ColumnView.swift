@@ -74,7 +74,7 @@ struct FinderColumnView: View {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 4)
                 ForEach(items) { node in
-                    let isSelected = chain.indices.contains(index) && chain[index].id == node.id
+                    let isSelected = lib.isSelected(node.id)
                     HStack(spacing: 6) {
                         Image(nsImage: IconProvider.shared.icon(for: node))
                             .resizable()
@@ -102,7 +102,7 @@ struct FinderColumnView: View {
                         }
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { select(node, column: index) }
+                    .onTapGesture { select(node, column: index, items: items) }
                     .contextMenu {
                         if node.isFolder {
                             Button("打开") { lib.enter(node) }
@@ -120,12 +120,22 @@ struct FinderColumnView: View {
         .frame(width: widthFor(index: index, items: items))
     }
 
-    private func select(_ node: Node, column index: Int) {
+    private func select(_ node: Node, column index: Int, items: [Node]) {
+        let flags = NSEvent.modifierFlags
+
+        // ⌘ / ⇧：在当列里加选、连选，不改变列的展开状态
+        if flags.contains(.command) || flags.contains(.shift) {
+            lib.pick(node, in: items,
+                     additive: flags.contains(.command),
+                     range: flags.contains(.shift))
+            return
+        }
+
         // 只展开右侧的列，不动导航状态（和 Finder 的分栏一致）
         var newChain = Array(chain.prefix(index))
         newChain.append(node)
         lib.columnChain = newChain
-        lib.selectedNodeID = node.id
+        lib.selectOnly(node)
     }
 }
 
@@ -201,7 +211,7 @@ struct FinderIconView: View {
     }
 
     private func cell(_ node: Node) -> some View {
-        let isSelected = lib.selectedNodeID == node.id
+        let isSelected = lib.isSelected(node.id)
         return VStack(spacing: 5) {
             Image(nsImage: IconProvider.shared.icon(for: node))
                 .resizable()
@@ -232,7 +242,10 @@ struct FinderIconView: View {
             if node.isFolder { lib.enter(node) } else { lib.revealInFinder(node) }
         }
         .simultaneousGesture(TapGesture(count: 1).onEnded {
-            lib.selectedNodeID = node.id
+            let flags = NSEvent.modifierFlags
+            lib.pick(node, in: items,
+                     additive: flags.contains(.command),
+                     range: flags.contains(.shift))
         })
         .contextMenu {
             if node.isFolder {

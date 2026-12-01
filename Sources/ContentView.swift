@@ -319,7 +319,14 @@ struct PathBarView: View {
             folder = lib.currentFolder
         }
         guard let folder else { return "" }
-        return "\(Fmt.count(lib.visibleChildren(of: folder).count)) 个项目"
+        let total = lib.visibleChildren(of: folder).count
+        // 多选时像 Finder 一样报「已选 N 项（合计 X）」
+        if lib.hasMultiSelection {
+            let sum = lib.combinedSize(of: lib.selectedNodes)
+            let size = sum.pending ? (sum.bytes > 0 ? "≥ \(Fmt.bytes(sum.bytes))" : "计算中…") : Fmt.bytes(sum.bytes)
+            return "已选 \(Fmt.count(lib.selectedNodes.count)) 项，\(Fmt.count(total)) 个项目 · 合计 \(size)"
+        }
+        return "\(Fmt.count(total)) 个项目"
     }
 }
 

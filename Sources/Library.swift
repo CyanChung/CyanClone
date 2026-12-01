@@ -17,7 +17,49 @@ final class LibraryStore: ObservableObject {
             if oldValue.last?.id != path.last?.id { measureChildren(of: currentFolder) }
         }
     }
-    @Published var selectedNodeID: Node.ID?
+    /// 选中项（按点击顺序；最后一个 = 主选中项，回车打开 / 右键菜单 / 简介都用它）
+    @Published private(set) var selectedNodes: [Node] = []
+    /// ⇧ 连选的锚点
+    private var rangeAnchor: Node?
+
+    var selectedNodeID: Node.ID? { selectedNodes.last?.id }
+    var hasMultiSelection: Bool { selectedNodes.count > 1 }
+
+    func isSelected(_ id: Node.ID) -> Bool {
+        selectedNodes.contains { $0.id == id }
+    }
+
+    func clearSelection() {
+        selectedNodes = []
+        rangeAnchor = nil
+    }
+
+    func selectOnly(_ node: Node?) {
+        selectedNodes = node.map { [$0] } ?? []
+        rangeAnchor = node
+    }
+
+    /// 列表 / 分栏 / 图标里的点击选择：
+    /// 普通点 = 单选；⌘ 点 = 增减一项；⇧ 点 = 从锚点连选一段
+    func pick(_ node: Node, in order: [Node], additive: Bool, range: Bool) {
+        if range, let anchor = rangeAnchor,
+           let a = order.firstIndex(where: { $0.id == anchor.id }),
+           let b = order.firstIndex(where: { $0.id == node.id }) {
+            selectedNodes = a <= b ? Array(order[a...b]) : Array(order[b...a])
+            return
+        }
+        if additive {
+            if let idx = selectedNodes.firstIndex(where: { $0.id == node.id }) {
+                selectedNodes.remove(at: idx)
+            } else {
+                selectedNodes.append(node)
+            }
+            rangeAnchor = node
+            return
+        }
+        selectedNodes = [node]
+        rangeAnchor = node
+    }
     @Published var viewMode: ViewMode = ViewMode(rawValue: UserDefaults.standard.string(forKey: "ViewMode") ?? "") ?? .column {
         didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "ViewMode") }
     }
@@ -258,10 +300,7 @@ final class LibraryStore: ObservableObject {
     var canGoForward: Bool { !forwardStack.isEmpty }
 
     var selectedNode: Node? {
-        guard let id = selectedNodeID else { return nil }
-        if let folder = currentFolder, let hit = find(id: id, in: folder) { return hit }
-        if let chainHit = columnChain.first(where: { $0.id == id }) { return chainHit }
-        return nil
+        selectedNodes.last
     }
 
     private func find(id: Node.ID, in node: Node) -> Node? {
@@ -331,7 +370,7 @@ final class LibraryStore: ObservableObject {
             path = []
         }
         columnChain = []
-        selectedNodeID = node?.id
+        selectOnly(node)
         enterBrowser()
         persistLocation()
     }
@@ -345,7 +384,7 @@ final class LibraryStore: ObservableObject {
         searchScopeOverride = nil
         selectedVolumeID = id
         forwardStack = []
-        selectedNodeID = nil
+        clearSelection()
         columnChain = []
         if let volume = volumes.first(where: { $0.id == id }) {
             restoreLocation(for: volume)
@@ -359,14 +398,14 @@ final class LibraryStore: ObservableObject {
         forwardStack.removeAll()
         path.append(node)
         columnChain = []
-        selectedNodeID = nil
+        clearSelection()
         persistLocation()
     }
 
     func goBack() {
         guard let last = path.popLast() else { return }
         forwardStack.append(last)
-        selectedNodeID = last.id
+        selectOnly(last)
         columnChain = []
         persistLocation()
     }
@@ -374,7 +413,7 @@ final class LibraryStore: ObservableObject {
     func goForward() {
         guard let next = forwardStack.popLast() else { return }
         path.append(next)
-        selectedNodeID = next.id
+        selectOnly(next)
         columnChain = []
         persistLocation()
     }
@@ -384,14 +423,14 @@ final class LibraryStore: ObservableObject {
         forwardStack = []
         path = chain.filter { $0.isFolder }
         columnChain = []
-        selectedNodeID = nil
+        clearSelection()
         persistLocation()
     }
 
     func goUp() {
         if let last = path.popLast() {
             forwardStack.append(last)
-            selectedNodeID = last.id
+            selectOnly(last)
             columnChain = []
             persistLocation()
         }
@@ -525,6 +564,52 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// 多选合计大小：已实测过的用实测值，还没测的先用索引里的（下限，标记 pending）
+    func combinedSize(of nodes: [Node]) -> (bytes: Int64, pending: Bool) {
+        var total: Int64 = 0
+        var pending = false
+        for n in nodes {
+            if n.kind == .symlink { continue }
+            if n.isFolder {
+                if n.partial {
+                    if let m = exactFolders[n.id] {
+                        total += m.bytes
+                        if !m.complete { pending = true }
+                    } else {
+                        total += max(0, n.total)
+                        pending = true
+                    }
+                } else {
+                    total += max(0, n.total)
+                }
+            } else if n.total >= 0 {
+                total += n.total
+            }
+        }
+        return (total, pending)
+    }
+
+    /// 多选时把还没实测的文件夹排进后台实测（限 24 个）
+    func measureSelection() {
+        for n in selectedNodes.prefix(24) where n.isFolder && n.partial {
+            ensureExactSize(for: n)
+        }
+    }
+
+    /// 多选时的共同父文件夹路径；来自不同目录则返回 nil
+    func commonParentPath(of nodes: [Node]) -> String? {
+        guard let first = nodes.first?.parent else { return nil }
+        guard nodes.allSatisfy({ $0.parent?.id == first.id }) else { return nil }
+        return pathText(for: first)
+    }
+
+    func copyPaths(_ nodes: [Node]) {
+        let text = nodes.map { pathText(for: $0) }.joined(separator: "\n")
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+
     // MARK: - 排序 / 显示
 
     func applySort() {
@@ -612,7 +697,7 @@ final class LibraryStore: ObservableObject {
         forwardStack = []
         path = Array(hit.ancestors.dropFirst())   // 落到所在文件夹
         columnChain = [hit.node]                  // 分栏里直接展开这一项
-        selectedNodeID = hit.node.id
+        selectOnly(hit.node)
         searchText = ""
         persistLocation()
     }
@@ -782,13 +867,13 @@ final class LibraryStore: ObservableObject {
             path = []
             forwardStack = []
             columnChain = []
-            selectedNodeID = nil
+            clearSelection()
         } else if selectedVolumeID == volume.id {
             // 同步当前正在看的那块盘：尽量停在原来的文件夹
             let names = path.map { $0.name }
             path = resolve(names: names, in: volume.root)
             columnChain = []
-            selectedNodeID = nil
+            clearSelection()
             persistLocation()
         }
         refreshToken += 1
@@ -828,7 +913,7 @@ final class LibraryStore: ObservableObject {
             selectedVolumeID = volumes.first?.id
             path = []
             columnChain = []
-            selectedNodeID = nil
+            clearSelection()
         }
         save()
         refreshToken += 1
