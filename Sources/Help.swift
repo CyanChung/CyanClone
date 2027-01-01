@@ -16,7 +16,7 @@ enum HelpPanel {
 
     @MainActor
     private static func makeWindow() -> NSWindow {
-        let size = NSSize(width: 600, height: 560)
+        let size = NSSize(width: 650, height: 520)
         let hosting = NSHostingView(rootView: HelpView())
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                          styleMask: [.titled, .closable, .resizable],
@@ -26,126 +26,231 @@ enum HelpPanel {
         w.isReleasedWhenClosed = false
         w.backgroundColor = .windowBackgroundColor
         w.contentView = hosting
-        w.contentMinSize = NSSize(width: 520, height: 430)
+        w.contentMinSize = NSSize(width: 540, height: 395)
         return w
     }
 }
 
+private enum HelpTopic: String, CaseIterable {
+    case start = "快速上手"
+    case pool = "硬盘池"
+    case browse = "浏览与搜索"
+    case library = "工作库与备份"
+    case transfer = "导入与导出"
+}
+
+private struct HelpEntry: Identifiable {
+    let topic: HelpTopic
+    let icon: String
+    let title: String
+    let text: String
+    let shortcut: String
+    var id: String { title }
+
+    init(_ topic: HelpTopic, _ icon: String, _ title: String, _ text: String, _ shortcut: String = "") {
+        self.topic = topic
+        self.icon = icon
+        self.title = title
+        self.text = text
+        self.shortcut = shortcut
+    }
+
+    @MainActor static let guide = [
+        HelpEntry(.start, "books.vertical", "选择本机工作库",
+                  "首次打开时，选一个常用位置保存 .cclibrary。已有工作库就点「打开已有工作库…」。"),
+        HelpEntry(.start, "externaldrive.badge.plus", "添加硬盘或文件夹",
+                  "选择扫描范围，点「开始扫描」。默认索引 5 级，可选 1–8 级。扫描只读取目录和文件属性。", "⌘O"),
+        HelpEntry(.start, "folder", "拔盘后继续浏览",
+                  "从侧栏选一块盘，切换分栏、列表或图标视图。离线时能查目录和大小，查看原文件需要接回硬盘。"),
+        HelpEntry(.start, "arrow.left.arrow.right", "快速切换硬盘",
+                  "输入盘名、别名、路径或设备型号。回车继续上次浏览，按 ⌘↩ 从根目录打开。", "⌘K"),
+        HelpEntry(.start, "arrow.triangle.2.circlepath", "同步索引",
+                  "接回原盘后点「同步」更新目录。「全部同步」会更新所有已确认来源的在线索引，包括筛选范围外的盘。"),
+
+        HelpEntry(.pool, "square.grid.2x2", "硬盘概览",
+                  "切换卡片、列表或气泡，按连接状态筛选。可用空间取自上次扫描，剩余不超过 10% 时显示橙色。"),
+        HelpEntry(.pool, "rectangle.split.3x3", "空间地图",
+                  "色块面积代表已索引容量或文件数。单击查看占比，双击文件夹进入下一层。"),
+        HelpEntry(.pool, "chart.pie", "层级环图",
+                  "从内到外最多显示三层。用 ↑ ↓ 选择同级项目，← → 切换内外圈。右侧百分比以当前分析的目录为准。"),
+        HelpEntry(.pool, "arrow.up.circle", "返回上一级",
+                  "在地图或环图中进入文件夹后，可点路径返回。环图也可以点圆心。点「浏览目录」切回常规视图。", "⌘↑"),
+        HelpEntry(.pool, "chart.line.uptrend.xyaxis", "扫描变化",
+                  "同一范围和深度最多保留 \(ScanHistoryEntry.limit) 次记录。有两次记录即可对比，「缺测」表示缺少可比较的记录。"),
+
+        HelpEntry(.browse, "rectangle.split.3x1", "分栏浏览",
+                  "单击文件夹向右展开，按回车进入。用 ← → 在父子列间移动，按 ⌘↑ 返回上一级。"),
+        HelpEntry(.browse, "checklist", "拖动多选",
+                  "在分栏内上下拖动，按住 ⌘ 拖动可加选。列表和图标视图可从空白处框选。简介栏显示合计大小。"),
+        HelpEntry(.browse, "magnifyingglass", "跨盘搜索",
+                  "在硬盘池搜索所有已索引硬盘。进入某块盘后默认只查该盘，可切换到「全部硬盘」并按文件类型筛选。"),
+        HelpEntry(.browse, "doc.text.magnifyingglass", "翻页和返回搜索结果",
+                  "每页最多 \(LibraryStore.searchResultLimit) 项。用 ⌘[ 和 ⌘] 翻页。打开结果后按 ⌘[，回到原来的页码和选中行。", "⌘[   ⌘]"),
+        HelpEntry(.browse, "folder.badge.questionmark", "找不到某个文件",
+                  "检查搜索范围和索引深度。若目录未收录，接回原盘，右键点侧栏中的盘名，选择「更改索引深度…」。"),
+
+        HelpEntry(.library, "arrow.up.doc", "从旧版迁移",
+                  "首次建库时勾选「迁移旧版硬盘索引和扫描历史」，核对来源后点「升级并打开」。原索引保留在原处。"),
+        HelpEntry(.library, "folder.badge.gearshape", "打开已有工作库",
+                  "用「文件 → 打开工作库…」选择 .cclibrary。试用版和正式版各自记住位置，切换版本前请先退出旧版。", "⇧⌘O"),
+        HelpEntry(.library, "externaldrive.badge.timemachine", "备份工作库",
+                  "「文件 → 备份工作库…」保存索引和扫描历史，不含原始文件。按 ⇧⌘O 打开备份副本。"),
+        HelpEntry(.library, "externaldrive", "移动或重新连接",
+                  "用「文件 → 在 Finder 中显示工作库」定位。退出应用后移动整个库。外置盘断开时，接回后点「重试」。"),
+        HelpEntry(.library, "clock.arrow.circlepath", "恢复上次索引备份",
+                  "主索引损坏时，核对内置备份后选「文件 → 恢复上次索引备份…」。损坏的原文件会单独保留。"),
+
+        HelpEntry(.transfer, "tablecells", "导出当前结果",
+                  "可将硬盘概览或目录导出为 Excel、CSV、JSON、Markdown 或纯文本。搜索时只导出当前页。", "⇧⌘E"),
+        HelpEntry(.transfer, "shippingbox", "将索引带到另一台 Mac",
+                  "「文件 → 导出数据文件（.cyan）…」打包当前索引。若要保留扫描历史，请备份整个工作库。"),
+        HelpEntry(.transfer, "square.and.arrow.down", "导入和合并",
+                  "双击 .cyan 或从「文件」菜单导入。同一来源优先保留较新的索引，本机设置的显示名称会保留。", "⇧⌘I"),
+        HelpEntry(.transfer, "arrow.triangle.2.circlepath", "转换旧数据包",
+                  "导入旧版 .cyan 后，重新导出为新版 .cyan。旧版应用无法打开新格式，请保留原包。"),
+        HelpEntry(.transfer, "lock.shield", "分享前检查隐私",
+                  "清单可能含文件名和完整路径，数据包还可能含电脑名及设备序列号。请只与可信的人分享。")
+    ]
+
+    @MainActor static func entries(for topic: HelpTopic, query: String) -> [HelpEntry] {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        if terms.isEmpty { return guide.filter { $0.topic == topic } }
+        var direct: [HelpEntry] = []
+        var related: [HelpEntry] = []
+        for entry in guide {
+            let heading = entry.title + " " + entry.shortcut
+            if terms.allSatisfy({ heading.localizedStandardContains(String($0)) }) {
+                direct.append(entry)
+            } else if query == entry.topic.rawValue || terms.allSatisfy({ term in
+                heading.localizedStandardContains(String(term)) || entry.text.localizedStandardContains(String(term))
+            }) {
+                related.append(entry)
+            }
+        }
+        return direct + related
+    }
+}
+
 private struct HelpView: View {
-    private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    @State private var topic = HelpTopic.start
+    @State private var search = ""
+    @FocusState private var searching: Bool
+
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                // 头部
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Cyan Clone 帮助")
-                        .font(.system(size: 20, weight: .semibold))
-                    Text("把移动硬盘的「目录壳」索引到本机，拔了盘也能像 Finder 一样翻。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+        let entries = HelpEntry.entries(for: topic, query: query)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 40, height: 40).accessibilityHidden(true)
+                Text("Cyan Clone").font(.system(size: 18, weight: .semibold))
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text("v\(version)").font(.callout).foregroundStyle(.secondary)
                 }
+                Spacer()
+                searchField
+            }
+            .padding(.horizontal, 22).padding(.vertical, 14)
 
-                // 快速上手：三步图示
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("快速上手").font(.system(size: 13, weight: .semibold))
-                    Text("首次打开时选择 .cclibrary 的存放位置。如有旧版索引，勾选迁移即可带上扫描历史。原索引会保留。")
-                        .font(.callout).foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        step("plus.circle.fill", "选盘", "＋ 或 ⌘O")
-                        arrow
-                        step("arrow.triangle.2.circlepath", "扫描", "只读目录")
-                        arrow
-                        step("square.grid.2x2.fill", "浏览", "拔盘也能翻")
+            Group {
+                if query.isEmpty {
+                    Picker("帮助主题", selection: $topic) {
+                        ForEach(HelpTopic.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                }
-
-                // 功能一览：图标卡片
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("功能一览").font(.system(size: 13, weight: .semibold))
-                    LazyVGrid(columns: cols, spacing: 10) {
-                        card("rectangle.split.3x1.fill", "目录浏览", "分栏 / 列表 / 图标")
-                        card("rectangle.dashed", "分栏多选", "上下拖选，按住 ⌘ 拖动加选")
-                        card("externaldrive.fill", "硬盘概览", "按状态筛选，切换卡片、列表和气泡")
-                        card("arrow.left.arrow.right", "快速切盘", "⌘K 找盘，⌘↩ 从根目录打开")
-                        card("square.grid.3x3.fill", "空间地图与层级环图", "双击进入，← → 切换环图层级")
-                        card("chart.line.uptrend.xyaxis", "扫描变化", "比较最近 24 次同范围扫描")
-                        card("magnifyingglass", "跨盘搜索", "⌘[ / ⌘] 翻页，打开后 ⌘[ 返回")
-                        card("tablecells", "一键导出", "xlsx · csv · json · md · txt")
-                        card("shippingbox", "换电脑搬家", ".cyan 双击导入")
-                        card("externaldrive", "本机工作库", "⇧⌘O 打开已有 .cclibrary")
-                        card("externaldrive.badge.plus", "备份工作库", "文件菜单可备份当前索引和扫描历史")
-                        if !IndexStorage.isTrial {
-                            card("arrow.down.circle", "检查更新", "关于 → 检查更新")
-                        }
-                        card("lock.shield", "只读扫描", "索引留在本机，不复制文件内容")
+                    .pickerStyle(.segmented).labelsHidden()
+                } else {
+                    HStack {
+                        Text("全部主题 · \(entries.count) 条结果").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("返回\(topic.rawValue)") { clearSearch() }.buttonStyle(.link)
                     }
-                }
-
-                // 底部
-                VStack(alignment: .leading, spacing: 5) {
-                    Divider()
-                    Link(destination: ProjectLinks.issues) {
-                        Label("在 GitHub 反馈问题", systemImage: "bubble.left")
-                            .font(.system(size: 11))
-                    }
-                    Text("反馈页公开可见，请勿附上工作库、索引或含有私人路径的截图。")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
                 }
             }
-            .padding(26)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 26).padding(.horizontal, 24).padding(.bottom, 12)
+
+            Divider()
+            if entries.isEmpty {
+                ContentUnavailableView("没有相关帮助", systemImage: "magnifyingglass",
+                                       description: Text("试试「迁移」「环图」或「多选」"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(entries) { entry in
+                            if entry.id != entries.first?.id { Divider().padding(.leading, 43) }
+                            row(entry)
+                        }
+                    }
+                    .padding(.horizontal, 24).padding(.vertical, 4)
+                }
+                .id(query.isEmpty ? topic.rawValue : "search-" + query)
+            }
+            Divider()
+            HStack(spacing: 8) {
+                MailRow()
+                Spacer()
+                if !IndexStorage.isTrial {
+                    Button("检查更新") { UpdaterController.shared.checkForUpdates() }
+                        .controlSize(.small)
+                }
+            }
+            .padding(.leading, 14).padding(.trailing, 24).padding(.vertical, 10)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .tint(BrandVariant.accent)
     }
 
-    private var arrow: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(.quaternary)
-    }
-
-    private func step(_ icon: String, _ title: String, _ sub: String) -> some View {
-        VStack(spacing: 7) {
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.14))
-                    .frame(width: 46, height: 46)
-                Image(systemName: icon)
-                    .font(.system(size: 19))
-                    .foregroundStyle(Color.accentColor)
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索帮助", text: $search)
+                .textFieldStyle(.plain)
+                .focused($searching)
+                .onExitCommand(perform: clearSearch)
+            if !search.isEmpty {
+                Button(action: clearSearch) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain).accessibilityLabel("清除搜索")
             }
-            Text(title)
-                .font(.system(size: 12.5, weight: .medium))
-            Text(sub)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
         }
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 9).frame(width: 188, height: 28)
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(searching ? BrandVariant.accent : .clear))
     }
 
-    private func card(_ icon: String, _ title: String, _ sub: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 16))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 26, height: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                Text(sub)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+    private func clearSearch() {
+        search = ""
+        searching = false
+    }
+
+    private func row(_ entry: HelpEntry) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: entry.icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(PoolInk.focus)
+                .frame(width: 31, height: 31)
+                .background(PoolInk.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(entry.title).font(.system(size: 13, weight: .semibold))
+                    if !query.isEmpty {
+                        Text(entry.topic.rawValue).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if !entry.shortcut.isEmpty {
+                        Text(entry.shortcut).font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+                Text(entry.text).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
-        )
+        .padding(.vertical, 13)
     }
 }

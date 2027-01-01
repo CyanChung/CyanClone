@@ -96,7 +96,7 @@ private struct AboutView: View {
                 .help(updater.lastResult.map { "上次检查：\($0)" } ?? "从 GitHub Releases 检查是否有新版本")
             }
 
-            FeedbackRow()
+            MailRow()
                 .padding(.top, 16)
         }
         .padding(.top, 30)
@@ -106,26 +106,32 @@ private struct AboutView: View {
     }
 }
 
-enum ProjectLinks {
-    static let issues = URL(string: "https://github.com/CyanChung/CyanClone/issues")!
-}
-
-private struct FeedbackRow: View {
+/// 写信给作者：图标 + 地址，点哪都跳系统邮件
+struct MailRow: View {
+    static let email = "finalcut@agent.qq.com"
     @State private var hovering = false
+
+    static var composeURL: URL? {
+        var comps = URLComponents()
+        comps.scheme = "mailto"
+        comps.path = Self.email
+        comps.queryItems = [URLQueryItem(name: "subject", value: "Cyan Clone")]
+        return comps.url
+    }
 
     var body: some View {
         Button {
-            NSWorkspace.shared.open(ProjectLinks.issues)
+            if let url = Self.composeURL { NSWorkspace.shared.open(url) }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "bubble.left")
+                Image(systemName: "envelope")
                     .font(.system(size: 10.5, weight: .medium))
-                Text("在 GitHub 反馈问题")
+                Text(Self.email)
                     .font(.system(size: 11, weight: .regular))
                     .tracking(0.2)
                     .underline(hovering, color: .secondary)
             }
-            .foregroundStyle(hovering ? Color.secondary : Color.secondary.opacity(0.75))
+            .foregroundStyle(hovering ? Color.primary : Color.secondary)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(
@@ -136,6 +142,6 @@ private struct FeedbackRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("打开项目的公开反馈页，请勿附上个人索引或工作库")
+        .help("写信给作者 · \(Self.email)")
     }
 }

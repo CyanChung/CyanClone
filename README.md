@@ -103,6 +103,14 @@ v2.0 可导入旧版 `.cyan` 和 `index.json`，重新导出即为 SQLite 格式
 
 *Indexing and search run locally. Check exports for paths, hardware identifiers and computer names before sharing. Sparkle verifies the update archive downloaded from GitHub. This build uses ad hoc code signing and has no Developer ID signature or notarization.*
 
+## 帮助与联系 / Help and contact
+
+![Cyan Clone v2.0 帮助与邮箱入口 / Help and email contact](images/help.png)
+
+在「帮助 → Cyan Clone 帮助」中按主题浏览，或搜索「迁移」「环图」「多选」等关键词。点击帮助或关于窗口中的邮箱，即可用默认邮件应用写信给作者。
+
+*Open Help → Cyan Clone Help to browse by topic or search the guide. Click the email address in Help or About to compose a message in your default mail app.*
+
 ## 从源码构建 / Build from source
 
 在 Apple Silicon Mac 上安装 Xcode 命令行工具。仓库包含 Sparkle 框架和发布工具。试用版使用独立的位置记录并关闭更新。发布步骤见 [RELEASING.md](RELEASING.md)。
@@ -121,4 +129,4 @@ zsh Tests/run.sh "Cyan Clone.app"
 "./Cyan Clone.app/Contents/MacOS/CyanClone" --scan /Volumes/MyDisk --depth 5 --out /tmp/mydisk.json
 ```
 
-[使用说明](USAGE.md) · [反馈问题 / Issues](https://github.com/CyanChung/CyanClone/issues) · [MIT](LICENSE) © 2026 CyanChung
+[使用说明](USAGE.md) · 联系作者 / Contact [finalcut@agent.qq.com](mailto:finalcut@agent.qq.com) · [MIT](LICENSE) © 2026 CyanChung
