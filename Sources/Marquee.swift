@@ -1,39 +1,69 @@
 import SwiftUI
 import AppKit
 
+extension NSEvent {
+    /// 优先使用这次点击或拖动携带的修饰键，避免手势回调时按键已松开。
+    @MainActor static var browserSelectionModifiers: ModifierFlags {
+        guard let event = NSApp?.currentEvent else { return NSEvent.modifierFlags }
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged: return event.modifierFlags
+        default: return NSEvent.modifierFlags
+        }
+    }
+}
+
 // MARK: - 框选（像 Finder 那样拖出橡皮筋多选）
 
 /// 收集每个条目在 `Marquee.space` 坐标系里的位置，供命中判断
 struct ItemFramesKey: PreferenceKey {
-    static var defaultValue: [Node.ID: CGRect] = [:]
-    static func reduce(value: inout [Node.ID: CGRect], nextValue: () -> [Node.ID: CGRect]) {
+    static var defaultValue: [Node.ID: Marquee.ItemFrame] = [:]
+    static func reduce(value: inout [Node.ID: Marquee.ItemFrame], nextValue: () -> [Node.ID: Marquee.ItemFrame]) {
         value.merge(nextValue(), uniquingKeysWith: { $1 })
     }
 }
 
 enum Marquee {
     static let space = "cyanclone.marquee"
+
+    struct ItemFrame: Equatable {
+        let node: Node
+        let order: Int
+        let rect: CGRect
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.node === rhs.node && lhs.order == rhs.order && lhs.rect == rhs.rect
+        }
+    }
+
+    static func hits(in rect: CGRect, frames: ItemFramesKey.Value) -> [Node] {
+        frames.values.filter { $0.rect.intersects(rect) }
+            .sorted { $0.order < $1.order }
+            .map(\.node)
+    }
+
+    static func appending(_ hits: [Node], to selection: [Node], excluding ids: Set<Node.ID>) -> [Node] {
+        selection + hits.filter { !ids.contains($0.id) }
+    }
 }
 
 extension View {
     /// 上报这个条目的位置（给框选用）
-    func trackFrame(_ id: Node.ID) -> some View {
+    func trackFrame(_ node: Node, order: Int) -> some View {
         background(
             GeometryReader { g in
                 Color.clear.preference(key: ItemFramesKey.self,
-                                       value: [id: g.frame(in: .named(Marquee.space))])
+                                       value: [node.id: .init(node: node, order: order,
+                                                              rect: g.frame(in: .named(Marquee.space)))])
             }
         )
     }
 
     /// 在容器上加橡皮筋框选：拖动拉出选框，命中的条目被选中
-    func marqueeSelect(ordered: [Node],
-                       frames: [Node.ID: CGRect],
+    func marqueeSelect(frames: ItemFramesKey.Value,
                        rect: Binding<CGRect?>,
                        selection: [Node],
                        onSelect: @escaping ([Node]) -> Void) -> some View {
-        modifier(MarqueeModifier(ordered: ordered,
-                                 frames: frames,
+        modifier(MarqueeModifier(frames: frames,
                                  rect: rect,
                                  selection: selection,
                                  onSelect: onSelect))
@@ -41,15 +71,14 @@ extension View {
 }
 
 private struct MarqueeModifier: ViewModifier {
-    let ordered: [Node]
-    let frames: [Node.ID: CGRect]
+    let frames: ItemFramesKey.Value
     @Binding var rect: CGRect?
     let selection: [Node]
     let onSelect: ([Node]) -> Void
 
     /// 拖动开始时的选区快照（⌘ 加选时用，避免一路累积）
-    @State private var base: [Node]?
-    @State private var additive = false
+    @State private var base: (nodes: [Node], ids: Set<Node.ID>)?
+    @State private var lastHits: [Node.ID]?
 
     func body(content: Content) -> some View {
         content
@@ -57,9 +86,8 @@ private struct MarqueeModifier: ViewModifier {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 4, coordinateSpace: .named(Marquee.space))
                     .onChanged { value in
-                        if base == nil {
-                            base = selection
-                            additive = NSEvent.modifierFlags.contains(.command)
+                        if lastHits == nil, NSEvent.browserSelectionModifiers.contains(.command) {
+                            base = (selection, Set(selection.lazy.map(\.id)))
                         }
                         let r = CGRect(x: min(value.startLocation.x, value.location.x),
                                        y: min(value.startLocation.y, value.location.y),
@@ -67,13 +95,12 @@ private struct MarqueeModifier: ViewModifier {
                                        height: abs(value.location.y - value.startLocation.y))
                         rect = r
 
-                        let hits = ordered.filter { frames[$0.id]?.intersects(r) ?? false }
-                        if additive, let base {
-                            var merged = base
-                            for h in hits where !merged.contains(where: { $0.id == h.id }) {
-                                merged.append(h)
-                            }
-                            onSelect(merged)
+                        let hits = Marquee.hits(in: r, frames: frames)
+                        let ids = hits.map(\.id)
+                        guard ids != lastHits else { return }
+                        lastHits = ids
+                        if let base {
+                            onSelect(Marquee.appending(hits, to: base.nodes, excluding: base.ids))
                         } else {
                             onSelect(hits)
                         }
@@ -81,19 +108,25 @@ private struct MarqueeModifier: ViewModifier {
                     .onEnded { _ in
                         rect = nil
                         base = nil
+                        lastHits = nil
                     }
             )
             .overlay(alignment: .topLeading) {
-                if let r = rect, r.width > 0, r.height > 0 {
-                    Rectangle()
-                        .fill(Color.accentColor.opacity(0.13))
-                        .overlay(
-                            Rectangle().stroke(Color.accentColor.opacity(0.5), lineWidth: 1)
-                        )
-                        .frame(width: r.width, height: r.height)
-                        .offset(x: r.minX, y: r.minY)
-                        .allowsHitTesting(false)
-                }
+                if let rect, rect.width > 0, rect.height > 0 { MarqueeOutline(rect: rect) }
             }
+    }
+}
+
+private struct MarqueeOutline: View {
+    let rect: CGRect
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.accentColor.opacity(0.13))
+            .overlay(Rectangle().strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1))
+            .frame(width: rect.width, height: rect.height)
+            .offset(x: rect.minX, y: rect.minY)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

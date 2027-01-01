@@ -13,7 +13,7 @@ extension LibraryStore {
     /// 当前页面的表：搜索结果 / 文件夹清单 / 硬盘池
     func currentExportTable(recursive: Bool) -> ExportTable {
         if !searchText.isEmpty {
-            return searchTable()
+            return searchTable(hits: search(searchText))
         }
         if screen == .pool {
             return poolTable()
@@ -22,8 +22,12 @@ extension LibraryStore {
     }
 
     var currentExportBaseName: String {
-        if !searchText.isEmpty { return "搜索-\(searchText)" }
-        if screen == .pool { return "硬盘池" }
+        if !searchText.isEmpty {
+            let kind = searchKind == .all ? "" : "-\(searchKind.rawValue)"
+            let page = searchPageNumber > 1 || hasNextSearchPage ? "-第\(searchPageNumber)页" : ""
+            return "搜索-\(searchText)\(kind)\(page)"
+        }
+        if screen == .pool { return poolFilter == .all ? "硬盘池" : "硬盘池-\(poolFilter.rawValue)" }
         return currentFolder?.name ?? "清单"
     }
 
@@ -34,8 +38,7 @@ extension LibraryStore {
 
     // MARK: 搜索结果
 
-    private func searchTable() -> ExportTable {
-        let hits = search(searchText)
+    private func searchTable(hits: [SearchHit]) -> ExportTable {
         var rows: [[ExportCell]] = []
         rows.reserveCapacity(hits.count)
         for hit in hits {
@@ -46,23 +49,26 @@ extension LibraryStore {
                 .number(node.total),
                 .text(Fmt.size(node)),
                 .date(node.date),
+                node.isFolder ? .number(Int64(node.childCount)) : .empty,
                 .text(hit.displayPath),
-                .empty
+                .text(hit.fullPath)
             ])
         }
         var meta: [(String, String)] = [
             ("导出时间", ExportDate.text(Date())),
             ("来源", "搜索结果「\(searchText)」"),
             ("搜索范围", searchScopeTitle),
+            ("类型筛选", searchKind.rawValue),
+            ("结果页", "\(searchPageNumber)"),
             ("行数", "\(rows.count)")
         ]
-        if hits.count >= 800 {
-            meta.append(("提示", "搜索结果上限 800 条，更多请缩小关键词"))
+        if hasNextSearchPage || searchPageNumber > 1 {
+            meta.append(("提示", "仅导出第 \(searchPageNumber) 页。每页最多 \(Self.searchResultLimit) 项。"))
         }
         return ExportTable(
             name: currentExportBaseName,
             sheet: "搜索结果",
-            columns: itemColumns,
+            columns: itemColumns + [ExportColumn(title:"完整路径", width:70)],
             rows: rows,
             meta: meta
         )
@@ -94,12 +100,11 @@ extension LibraryStore {
         }
 
         func walk(_ node: Node, prefix: String) {
-            for child in (node.children ?? []) {
-                if !showHidden && child.isHiddenName { continue }
+            for child in visibleChildren(of: node) {
                 if rows.count >= LibraryStore.exportRowLimit { truncated = true; return }
                 let childPath = ExportPath.join(prefix, child.name)
                 rows.append(row(child, path: childPath))
-                if recursive, child.isFolder, child.children?.isEmpty == false {
+                if recursive, child.isFolder, child.childCount > 0 {
                     walk(child, prefix: childPath)
                 }
             }
@@ -132,27 +137,32 @@ extension LibraryStore {
     // MARK: 硬盘池
 
     private func poolTable() -> ExportTable {
+        let inventory = poolInventory
         var rows: [[ExportCell]] = []
-        for volume in volumes {
+        for source in inventory.visible {
+            let volume = source.volume
             rows.append([
                 .text(volume.displayName),
                 .text(volume.isDevice ? "整盘" : "文件夹"),
-                .number(volume.capacity),
-                .number(volume.usedBytes),
+                volume.deviceCapacity.map { .number($0) } ?? .empty,
+                source.space.map { .number($0.used) } ?? .empty,
                 .number(volume.totalBytes),
                 .number(Int64(volume.fileCount)),
                 .number(Int64(volume.folderCount)),
                 .number(Int64(volume.maxDepth)),
                 .date(volume.scannedAt),
-                .text(isMounted(volume) ? "已挂载" : "未挂载"),
-                .text(volume.path)
+                .text(source.online ? "已挂载" : "未挂载"),
+                .text(volume.path),
+                source.space.map { .number($0.free) } ?? .empty
             ])
         }
         let meta: [(String, String)] = [
             ("导出时间", ExportDate.text(Date())),
             ("来源", "硬盘池"),
-            ("硬盘数", "\(volumes.count)"),
-            ("已索引总量", Fmt.bytes(volumes.reduce(Int64(0)) { $0 + $1.totalBytes }))
+            ("筛选", poolFilter.rawValue),
+            ("排序", poolOrder.rawValue),
+            ("索引数", "\(rows.count)"),
+            ("已索引总量", Fmt.bytes(inventory.indexed))
         ]
         return ExportTable(
             name: currentExportBaseName,
@@ -168,7 +178,8 @@ extension LibraryStore {
                 ExportColumn(title: "深度", kind: .number, width: 8),
                 ExportColumn(title: "索引时间"),
                 ExportColumn(title: "状态"),
-                ExportColumn(title: "路径", width: 48)
+                ExportColumn(title: "路径", width: 48),
+                ExportColumn(title: "扫描时可用（字节）", kind: .bytes)
             ],
             rows: rows,
             meta: meta
@@ -287,16 +298,31 @@ extension LibraryStore {
         let stem = "\(currentExportBaseName)-\(ExportDate.fileStamp.string(from: Date()))"
         guard let choice = ExportPanel.ask(baseName: stem, allowRecursive: allowRecursive) else { return }
 
-        let table = currentExportTable(recursive: choice.recursive)
+        if searchText.isEmpty {
+            writeExport(currentExportTable(recursive: choice.recursive), format: choice.format, to: choice.url)
+            return
+        }
+
+        let request = currentSearchRequest
+        Task {
+            guard let hits = await searchInteractively(request, debounce: false), request == currentSearchRequest else {
+                errorMessage = searchFailure ?? "搜索条件或索引已变化，请重新导出。"
+                return
+            }
+            writeExport(searchTable(hits: hits), format: choice.format, to: choice.url)
+        }
+    }
+
+    private func writeExport(_ table: ExportTable, format: ExportFormat, to url: URL) {
         guard !table.rows.isEmpty else {
             errorMessage = "当前页面没有可导出的内容。"
             return
         }
         do {
-            let data = try ExportWriter.data(for: table, format: choice.format)
-            try data.write(to: choice.url)
+            let data = try ExportWriter.data(for: table, format: format)
+            try data.write(to: url, options:.atomic)
             let size = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
-            announceExport(url: choice.url, count: table.rows.count, size: size)
+            announceExport(url: url, count: table.rows.count, size: size)
         } catch {
             errorMessage = "导出失败：\(error.localizedDescription)"
         }

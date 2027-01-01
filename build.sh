@@ -2,11 +2,27 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-APP="$HERE/Cyan Clone.app"
+APP_NAME="Cyan Clone"
+ZIP_NAME="Cyan-Clone.zip"
+TRIAL=false
+if [[ "${1:-}" == "--trial" ]]; then
+  TRIAL=true
+  APP_NAME="Cyan Clone Trial"
+  ZIP_NAME="Cyan-Clone-Trial.zip"
+  shift
+fi
+if (( $# != 0 )); then
+  echo "用法：$0 [--trial]" >&2
+  exit 2
+fi
+
+BUILD_TMP="$(mktemp -d)"
+trap 'rm -rf "$BUILD_TMP"' EXIT
+APP="$BUILD_TMP/$APP_NAME.app"
 BIN="$APP/Contents/MacOS/CyanClone"
 
 echo "› 编译 Swift 源码…"
-TMPBIN="$(mktemp -d)/CyanClone"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 swiftc \
   -O \
   -swift-version 5 \
@@ -14,12 +30,9 @@ swiftc \
   -F "$HERE/Vendor" \
   -framework Sparkle \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -o "$TMPBIN" \
+  -o "$BIN" \
   "$HERE"/Sources/*.swift
 
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
-cp "$TMPBIN" "$BIN"
 cp -R "$HERE/Vendor/Sparkle.framework" "$APP/Contents/Frameworks/"
 
 echo "› 写入 Info.plist…"
@@ -41,9 +54,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.31</string>
+    <string>2.0</string>
     <key>CFBundleVersion</key>
-    <string>31</string>
+    <string>46</string>
     <key>SUFeedURL</key>
     <string>https://github.com/CyanChung/CyanClone/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key>
@@ -97,6 +110,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
                 <string>application/x-cyan</string>
             </dict>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.cyan.cyanclone.workspace</string>
+            <key>UTTypeDescription</key>
+            <string>Cyan Clone 工作库</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>com.apple.package</string></array>
+            <key>UTTypeIconFile</key>
+            <string>AppIcon.icns</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array><string>cclibrary</string></array>
+            </dict>
+        </dict>
     </array>
     <key>CFBundleDocumentTypes</key>
     <array>
@@ -112,10 +140,38 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
                 <string>com.cyan.cyanclone.library</string>
             </array>
         </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Cyan Clone 工作库</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSTypeIsPackage</key>
+            <true/>
+            <key>CFBundleTypeIconFile</key>
+            <string>AppIcon.icns</string>
+            <key>LSItemContentTypes</key>
+            <array><string>com.cyan.cyanclone.workspace</string></array>
+        </dict>
     </array>
 </dict>
 </plist>
 PLIST
+
+if $TRIAL; then
+  /usr/libexec/PlistBuddy \
+    -c "Set :CFBundleName $APP_NAME" \
+    -c "Set :CFBundleDisplayName $APP_NAME" \
+    -c 'Set :CFBundleIdentifier com.cyan.cyanclone.trial' \
+    -c 'Add :CyanCloneIsTrial bool true' \
+    -c 'Delete :SUFeedURL' \
+    -c 'Delete :SUPublicEDKey' \
+    -c 'Set :SUEnableAutomaticChecks false' \
+    -c 'Set :SUAutomaticallyUpdate false' \
+    -c 'Set :CFBundleDocumentTypes:0:LSHandlerRank Alternate' \
+    "$APP/Contents/Info.plist"
+fi
 
 if [ -f "$HERE/AppIcon.icns" ]; then
   cp "$HERE/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
@@ -128,15 +184,17 @@ fi
 
 # 声明中文环境：保存/打开面板这类系统 UI 才会跟着说中文
 mkdir -p "$APP/Contents/Resources/zh-Hans.lproj" "$APP/Contents/Resources/zh_CN.lproj"
-printf '"CFBundleName" = "Cyan Clone";\n' > "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
-printf '"CFBundleName" = "Cyan Clone";\n' > "$APP/Contents/Resources/zh_CN.lproj/InfoPlist.strings"
+LOCAL_NAME="Cyan Clone"
+if $TRIAL; then LOCAL_NAME="Cyan Clone 试用版"; fi
+printf '"CFBundleName" = "%s";\n"CFBundleDisplayName" = "%s";\n' "$LOCAL_NAME" "$LOCAL_NAME" > "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
+cp "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" "$APP/Contents/Resources/zh_CN.lproj/InfoPlist.strings"
 : > "$APP/Contents/Resources/zh-Hans.lproj/Localizable.strings"
 : > "$APP/Contents/Resources/zh_CN.lproj/Localizable.strings"
 
 echo "› 签名 Sparkle 组件与 App…"
 FW="$APP/Contents/Frameworks/Sparkle.framework"
 B="$FW/Versions/B"
-SIGN() { codesign --force --sign - "$1" >/dev/null 2>&1 || true; }
+SIGN() { codesign --force --sign - "$1"; }
 # Sparkle 的嵌套 XPC / Autoupdate / Updater.app 必须由内向外单独签，
 # --deep 一把梭会导致 XPC 服务签名无效、更新安装失败。
 SIGN "$B/XPCServices/Downloader.xpc"
@@ -144,23 +202,34 @@ SIGN "$B/XPCServices/Installer.xpc"
 SIGN "$B/Autoupdate"
 SIGN "$B/Updater.app"
 SIGN "$FW"
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
-
-echo "✔ 已生成: $APP"
+SIGN "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo "› 打包 ZIP…"
-ZIP="$HERE/Cyan-Clone.zip"
-rm -f "$ZIP"
+ZIP="$BUILD_TMP/$ZIP_NAME"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-echo "✔ 已生成: $ZIP"
+rm -rf "$HERE/$APP_NAME.app"
+mv "$APP" "$HERE/$APP_NAME.app"
+mv -f "$ZIP" "$HERE/$ZIP_NAME"
+echo "✔ 已生成: $HERE/$APP_NAME.app"
+echo "✔ 已生成: $HERE/$ZIP_NAME"
+
+if $TRIAL; then exit 0; fi
 
 echo "› 打包 DMG…"
-DMG_TMP="$(mktemp -d)"
-cp -R "$APP" "$DMG_TMP/"
+DMG_TMP="$BUILD_TMP/dmg"
+mkdir "$DMG_TMP"
+cp -R "$HERE/$APP_NAME.app" "$DMG_TMP/"
 ln -s /Applications "$DMG_TMP/Applications"
-DMG="$HERE/Cyan-Clone.dmg"
-rm -f "$DMG"
-hdiutil create -volname "Cyan Clone" -srcfolder "$DMG_TMP" -ov -format UDZO -quiet "$DMG"
-rm -rf "$DMG_TMP"
+DMG="$BUILD_TMP/Cyan-Clone.dmg"
+if ! hdiutil create -volname "Cyan Clone" -srcfolder "$DMG_TMP" -ov -format UDZO -quiet "$DMG"; then
+  # 没有可用磁盘设备的构建环境也能离线生成只读 HFS+ 映像。
+  echo "› 使用 HFS+ 母盘生成压缩映像…"
+  master="$BUILD_TMP/master.dmg"
+  hdiutil makehybrid -hfs -hfs-volume-name "Cyan Clone" -o "$master" "$DMG_TMP"
+  hdiutil convert -ov -format UDZO -o "$DMG" "$master"
+fi
+hdiutil verify -quiet "$DMG"
+mv -f "$DMG" "$HERE/Cyan-Clone.dmg"
 
-echo "✔ 已生成: $DMG"
+echo "✔ 已生成: $HERE/Cyan-Clone.dmg"

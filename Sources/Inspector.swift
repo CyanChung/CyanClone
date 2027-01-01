@@ -28,19 +28,21 @@ struct InspectorView: View {
         // 被深度截断的文件夹：选中时后台实测一次真实大小
         .task(id: taskKey) {
             if lib.hasMultiSelection {
-                lib.measureSelection()
+                await lib.measureSelection()
             } else if let node {
-                lib.ensureExactSize(for: node)
+                await lib.ensureExactSize(for: node)
             }
         }
     }
 
-    /// 选中项变了就重新触发实测（多选时把整组 id 拼进去）
-    private var taskKey: String {
-        if lib.hasMultiSelection {
-            return "multi:" + lib.selectedNodes.map { $0.id.uuidString }.joined(separator: ",")
-        }
-        return node?.id.uuidString ?? "none"
+    private enum MeasurementKey: Equatable {
+        case selection(Int)
+        case node(ObjectIdentifier?)
+    }
+
+    private var taskKey: MeasurementKey {
+        if lib.hasMultiSelection { return .selection(lib.selectionRevision) }
+        return .node(node.map(ObjectIdentifier.init))
     }
 
     // MARK: - 单项
@@ -133,7 +135,7 @@ struct InspectorView: View {
         if node.total < 0 { return "未能读取" }
 
         // 索引里被深度截断的文件夹：换成后台实测的真实大小（见上方 .task）
-        if node.isFolder, node.partial, lib.exactFolders[node.id] != nil {
+        if node.isFolder, node.partial, lib.measurement(for: node) != nil {
             return lib.sizeString(for: node)
         }
 
@@ -147,8 +149,8 @@ struct InspectorView: View {
     private func countText(for node: Node) -> String {
         // 没展开的文件夹：用实测到的真实条目数（子孙全算），标明"未展开"
         if node.truncated {
-            if let m = lib.exactFolders[node.id] {
-                return "\(Fmt.count(m.items)) 项（未展开）"
+            if let m = lib.measurement(for: node) {
+                return "\(m.complete ? "" : "≥ ")\(Fmt.count(m.items)) 项（未展开）"
             }
             return "未索引（深度上限）"
         }
@@ -174,18 +176,16 @@ private struct MultiSelectionView: View {
 
     let nodes: [Node]
 
-    private var folderCount: Int { nodes.filter { $0.isFolder }.count }
-    private var fileCount: Int { nodes.count - folderCount }
-
-    private var kindText: String {
+    private func kindText(folders: Int) -> String {
+        let files = nodes.count - folders
         var parts: [String] = []
-        if folderCount > 0 { parts.append("\(Fmt.count(folderCount)) 个文件夹") }
-        if fileCount > 0 { parts.append("\(Fmt.count(fileCount)) 个文件") }
+        if folders > 0 { parts.append("\(Fmt.count(folders)) 个文件夹") }
+        if files > 0 { parts.append("\(Fmt.count(files)) 个文件") }
         return parts.joined(separator: "、")
     }
 
     var body: some View {
-        let measured = lib.combinedSize(of: nodes)
+        let measured = lib.selectionDetails
 
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 10) {
@@ -218,7 +218,7 @@ private struct MultiSelectionView: View {
             Divider()
 
             VStack(spacing: 9) {
-                InfoRow(label: "种类", value: kindText)
+                InfoRow(label: "种类", value: kindText(folders: measured.folderCount))
                 InfoRow(label: "合计大小", value: sizeText(measured))
                 InfoRow(label: "平均", value: Fmt.bytes(nodes.isEmpty ? 0 : measured.bytes / Int64(nodes.count)))
             }
@@ -231,7 +231,7 @@ private struct MultiSelectionView: View {
                 Text("位置")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                Text(lib.commonParentPath(of: nodes) ?? "分别位于不同文件夹")
+                Text(measured.commonParent.map { lib.pathText(for: $0) } ?? "分别位于不同文件夹")
                     .font(.system(size: 11))
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
@@ -267,7 +267,7 @@ private struct MultiSelectionView: View {
         }
     }
 
-    private func sizeText(_ measured: (bytes: Int64, pending: Bool)) -> String {
+    private func sizeText(_ measured: LibraryStore.SelectionDetails) -> String {
         if measured.pending {
             return measured.bytes > 0 ? "≥ \(Fmt.bytes(measured.bytes))" : "计算中…"
         }

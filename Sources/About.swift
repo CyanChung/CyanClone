@@ -5,7 +5,7 @@ import AppKit
 
 /// 自己搭一个面板，不再走系统的 orderFrontStandardAboutPanel：
 /// 系统那版把版本号硬塞在名字下面（「Version x (n)」），字号字重都不受控，看着很粗鲁。
-/// 这里改成：图标 / 名字 / 版本（小字、宽字距、极淡）/ 一句说明 / 写信给作者。
+/// 这里改成：图标 / 名字 / 版本（小字、宽字距、极淡）/ 一句说明 / 反馈问题。
 /// 小篆只留在侧栏彩蛋，这个窗口里不再出现。
 enum AboutPanel {
     private static var window: NSWindow?
@@ -26,7 +26,7 @@ enum AboutPanel {
                          styleMask: [.titled, .closable],
                          backing: .buffered,
                          defer: false)
-        w.title = "关于 Cyan Clone"
+        w.title = UpdaterController.shared.isTrial ? "关于 Cyan Clone 试用版" : "关于 Cyan Clone"
         w.isReleasedWhenClosed = false
         w.backgroundColor = .windowBackgroundColor
         w.contentView = hosting
@@ -40,12 +40,12 @@ private struct AboutView: View {
     /// 更新检查的最近结果（失败时能直接看出原因，不用翻日志）
     @ObservedObject private var updater = UpdaterController.shared
 
-    /// 发布日：写死在这里，改版时跟着版本号一起改
-    private static let releaseDate = "2026.12.01"
+    /// 构建日期随版本一起更新。
+    private static let versionDate = "2027.01.01"
 
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        return v.isEmpty ? Self.releaseDate : "\(v)（\(Self.releaseDate)）"
+        return v.isEmpty ? Self.versionDate : "\(v)（\(Self.versionDate)）"
     }
 
     // 直接从 bundle 里读 icns：NSApp.applicationIconImage 会被系统的图标缓存拖住旧版
@@ -68,7 +68,7 @@ private struct AboutView: View {
             }
 
             // 名字居中；版本紧贴其下，小字 + 宽字距 + 淡色——是脚注，不是第二行标题
-            Text("Cyan Clone")
+            Text(updater.isTrial ? "Cyan Clone 试用版" : "Cyan Clone")
                 .font(.system(size: 15, weight: .semibold))
                 .padding(.top, 22)
 
@@ -83,18 +83,20 @@ private struct AboutView: View {
                 .foregroundStyle(.tertiary)
                 .padding(.top, 14)
 
-            Button {
-                UpdaterController.shared.checkForUpdates()
-            } label: {
-                Text("检查更新")
-                    .font(.system(size: 11, weight: .medium))
+            if !updater.isTrial {
+                Button {
+                    updater.checkForUpdates()
+                } label: {
+                    Text("检查更新")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .padding(.top, 18)
+                .help(updater.lastResult.map { "上次检查：\($0)" } ?? "从 GitHub Releases 检查是否有新版本")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .padding(.top, 18)
-            .help(updater.lastResult.map { "上次检查：\($0)" } ?? "从 GitHub Releases 检查是否有新版本")
 
-            MailRow()
+            FeedbackRow()
                 .padding(.top, 16)
         }
         .padding(.top, 30)
@@ -104,23 +106,21 @@ private struct AboutView: View {
     }
 }
 
-/// 写信给作者：图标 + 地址，点哪都跳系统邮件
-private struct MailRow: View {
-    static let email = "finalcut@agent.qq.com"
+enum ProjectLinks {
+    static let issues = URL(string: "https://github.com/CyanChung/CyanClone/issues")!
+}
+
+private struct FeedbackRow: View {
     @State private var hovering = false
 
     var body: some View {
         Button {
-            var comps = URLComponents()
-            comps.scheme = "mailto"
-            comps.path = Self.email
-            comps.queryItems = [URLQueryItem(name: "subject", value: "Cyan Clone")]
-            if let url = comps.url { NSWorkspace.shared.open(url) }
+            NSWorkspace.shared.open(ProjectLinks.issues)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "envelope")
+                Image(systemName: "bubble.left")
                     .font(.system(size: 10.5, weight: .medium))
-                Text(Self.email)
+                Text("在 GitHub 反馈问题")
                     .font(.system(size: 11, weight: .regular))
                     .tracking(0.2)
                     .underline(hovering, color: .secondary)
@@ -136,6 +136,6 @@ private struct MailRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("写信给作者 · \(Self.email)")
+        .help("打开项目的公开反馈页，请勿附上个人索引或工作库")
     }
 }

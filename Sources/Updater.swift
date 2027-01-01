@@ -20,10 +20,12 @@ final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate {
     /// 最近一次检查的结论，显示在「关于」面板里
     @Published private(set) var lastResult: String?
 
-    private var sparkle: SPUStandardUpdaterController!
+    let isTrial = Bundle.main.object(forInfoDictionaryKey: "CyanCloneIsTrial") as? Bool == true
+    private var sparkle: SPUStandardUpdaterController?
 
     private override init() {
         super.init()
+        guard !isTrial else { return }
         sparkle = SPUStandardUpdaterController(
             startingUpdater: true,
             updaterDelegate: self,
@@ -33,7 +35,7 @@ final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     /// 手动触发一次「检查更新」，弹 Sparkle 标准进度与结果框。
     func checkForUpdates() {
-        sparkle.checkForUpdates(nil)
+        sparkle?.checkForUpdates(nil)
     }
 
     var versionText: String {

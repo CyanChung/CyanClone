@@ -113,10 +113,14 @@ enum Fmt {
         byteFormatter.string(fromByteCount: value)
     }
 
-    static func count(_ value: Int) -> String {
+    private static let countFormatter: NumberFormatter = {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        return f.string(from: NSNumber(value: value)) ?? "\(value)"
+        return f
+    }()
+
+    static func count(_ value: Int) -> String {
+        countFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 }
 

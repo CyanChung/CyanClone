@@ -49,6 +49,8 @@ private struct HelpView: View {
                 // 快速上手：三步图示
                 VStack(alignment: .leading, spacing: 12) {
                     Text("快速上手").font(.system(size: 13, weight: .semibold))
+                    Text("首次打开时选择 .cclibrary 的存放位置。如有旧版索引，勾选迁移即可带上扫描历史。原索引会保留。")
+                        .font(.callout).foregroundStyle(.secondary)
                     HStack(spacing: 6) {
                         step("plus.circle.fill", "选盘", "＋ 或 ⌘O")
                         arrow
@@ -62,27 +64,32 @@ private struct HelpView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("功能一览").font(.system(size: 13, weight: .semibold))
                     LazyVGrid(columns: cols, spacing: 10) {
-                        card("rectangle.split.3x1.fill", "三种视图", "分栏 / 列表 / 图标")
-                        card("magnifyingglass", "跨盘搜索", "硬盘池搜全部盘")
+                        card("rectangle.split.3x1.fill", "目录浏览", "分栏 / 列表 / 图标")
+                        card("rectangle.dashed", "分栏多选", "上下拖选，按住 ⌘ 拖动加选")
+                        card("externaldrive.fill", "硬盘概览", "按状态筛选，切换卡片、列表和气泡")
+                        card("arrow.left.arrow.right", "快速切盘", "⌘K 找盘，⌘↩ 从根目录打开")
+                        card("square.grid.3x3.fill", "空间地图与层级环图", "双击进入，← → 切换环图层级")
+                        card("chart.line.uptrend.xyaxis", "扫描变化", "比较最近 24 次同范围扫描")
+                        card("magnifyingglass", "跨盘搜索", "⌘[ / ⌘] 翻页，打开后 ⌘[ 返回")
                         card("tablecells", "一键导出", "xlsx · csv · json · md · txt")
                         card("shippingbox", "换电脑搬家", ".cyan 双击导入")
-                        card("arrow.down.circle", "检查更新", "关于 → 检查更新")
-                        card("lock.shield", "只读承诺", "不联网，数据不出本机")
+                        card("externaldrive", "本机工作库", "⇧⌘O 打开已有 .cclibrary")
+                        card("externaldrive.badge.plus", "备份工作库", "文件菜单可备份当前索引和扫描历史")
+                        if !IndexStorage.isTrial {
+                            card("arrow.down.circle", "检查更新", "关于 → 检查更新")
+                        }
+                        card("lock.shield", "只读扫描", "索引留在本机，不复制文件内容")
                     }
                 }
 
                 // 底部
                 VStack(alignment: .leading, spacing: 5) {
                     Divider()
-                    HStack(spacing: 6) {
-                        Image(systemName: "envelope")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                        Text("有问题：finalcut@agent.qq.com")
+                    Link(destination: ProjectLinks.issues) {
+                        Label("在 GitHub 反馈问题", systemImage: "bubble.left")
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
                     }
-                    Text("完整说明见项目里的 USAGE.md")
+                    Text("反馈页公开可见，请勿附上工作库、索引或含有私人路径的截图。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                 }

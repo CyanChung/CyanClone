@@ -1,70 +1,74 @@
 #!/bin/zsh
+# 从正式版 DMG 生成两份 GitHub Release 附件。只在本机签名，不推送。
 set -euo pipefail
 
-# 发布新版本：把 DMG 放进 release/，生成 / 更新带 EdDSA 签名的 appcast.xml
-#
-# 用法：
-#   ./publish_update.sh 1.29 "本版更新说明，可多行"
-#
-# 前置：
-#   1. 先在 build.sh 里把 CFBundleShortVersionString / CFBundleVersion 升到新版本，再 ./build.sh
-#   2. 下面 REPO 改成你真实的 GitHub 仓库（owner/repo）
-#   3. EdDSA 私钥已由 generate_keys 存进本机钥匙串（account 名 ed25519），无需再传
+cd "${0:A:h}"
+version="${1:?用法: ./publish_update.sh 2.0 说明文字 [DMG路径]}"
+notes="${2:?需要填写本版更新说明}"
+source_dmg="${3:-Cyan-Clone.dmg}"
+repo="https://github.com/CyanChung/CyanClone"
+public_key="so6xqs4eUp11SDiJ9Pb3nnHxbrJafG973Ls9NXNgS7I="
+fail() { print -u2 -r -- "$1"; exit 1; }
+[[ "$version" =~ ^[0-9]+([.][0-9]+){1,2}$ ]] || fail "请传入数字版本号，例如 2.0"
+[[ -f "$source_dmg" ]] || fail "找不到正式版 DMG，请先构建。"
+asset="CyanClone-$version.dmg"
+prefix="$repo/releases/download/v$version/"
+dest="release/v$version"
+[[ ! -e "$dest" ]] || fail "已存在 $dest，请先核对原有附件。"
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# -p 只查询已有公钥。生成新密钥会使旧版无法验证更新。
+key=$(Vendor/bin/generate_keys -p) || fail "未找到原 Sparkle 签名密钥，请在上次发版的 Mac 登录原钥匙串。"
+[[ "$key" == "$public_key" ]] || fail "钥匙串公钥与已发布版本不一致，已停止。"
 
-VERSION="${1:?用法: $0 <版本号> [更新说明]}"
-NOTES="${2:-}"
+mkdir -p release
+work=$(mktemp -d "$PWD/release/.sign.XXXXXX")
+mount_dir="$work/volume"
+mounted=0
+cleanup() {
+    if (( mounted )); then
+        hdiutil detach "$mount_dir" -quiet || return 1
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+mkdir "$mount_dir" "$work/archives"
+archive="$work/archives/$asset"
+cp -X "$source_dmg" "$archive"
+hdiutil verify -quiet "$archive"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_dir" "$archive"
+mounted=1
+app="$mount_dir/Cyan Clone.app"
+codesign --verify --deep --strict "$app"
+field() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
+[[ "$(field CFBundleIdentifier)" == com.cyan.cyanclone && "$(field CFBundleShortVersionString)" == "$version" ]] || fail "DMG 不是指定版本的正式版。"
+[[ "$(field SUPublicEDKey)" == "$public_key" && "$(field SUFeedURL)" == "$repo/releases/latest/download/appcast.xml" ]] || fail "更新公钥或地址不符。"
+[[ "$(field SUEnableAutomaticChecks)" == true && "$(field SUAutomaticallyUpdate)" == true ]] || fail "自动更新未启用。"
+build=$(field CFBundleVersion)
+[[ "$build" == <-> ]] || fail "内部版本号无效。"
+minimum=$(field LSMinimumSystemVersion)
+hdiutil detach -quiet "$mount_dir"
+mounted=0
 
-# ★ 你的 GitHub 仓库
-REPO="CyanChung/CyanClone"
+printf '## %s\n%s\n' "$version" "$notes" > "$work/archives/CyanClone-$version.md"
+Vendor/bin/generate_appcast --download-url-prefix "$prefix" \
+    --release-notes-url-prefix "$prefix" --embed-release-notes \
+    --maximum-deltas 0 --disable-signing-warning "$work/archives"
 
-RELEASE_DIR="$HERE/release"
-mkdir -p "$RELEASE_DIR"
-
-# 1. 复制最新 DMG（generate_appcast 会从归档内 Info.plist 读版本号）
-# ★ 文件名里绝不能有空格：GitHub 网页上传会把空格换成「.」，
-#   而 appcast 里写的是 %20，两边对不上 → 用户点更新直接 404。
-DMG_NAME="CyanClone-$VERSION.dmg"
-case "$DMG_NAME" in
-  *" "*) echo "✘ 包名里不能有空格（GitHub 上传会把它换成 .，appcast 就会 404）：$DMG_NAME" >&2; exit 1 ;;
-esac
-cp "$HERE/Cyan-Clone.dmg" "$RELEASE_DIR/$DMG_NAME"
-
-# 2. 更新说明（同名 .md，--embed-release-notes 会直接嵌进 appcast，不用单独上传）
-if [ -n "$NOTES" ]; then
-  printf '## %s\n%s\n' "$VERSION" "$NOTES" > "$RELEASE_DIR/CyanClone-$VERSION.md"
-else
-  printf '## %s\n- （补充本版更新内容）\n' "$VERSION" > "$RELEASE_DIR/CyanClone-$VERSION.md"
-fi
-
-# 3. 生成 / 更新 appcast（EdDSA 私钥从钥匙串读取，公钥已写进 App 的 SUPublicEDKey）
-URL_PREFIX="https://github.com/$REPO/releases/download/v$VERSION"
-"$HERE/Vendor/bin/generate_appcast" \
-  --download-url-prefix "$URL_PREFIX/" \
-  --release-notes-url-prefix "$URL_PREFIX/" \
-  --embed-release-notes \
-  --disable-signing-warning \
-  "$RELEASE_DIR"
-
-# 4. 把 appcast 里实际用的下载地址打出来，上传时文件名必须一字不差
-ENCLOSURE_URL=$(grep -o 'url="$URL_PREFIX/[^"]*"' "$RELEASE_DIR/appcast.xml" | head -1 | sed 's/url="//;s/"$//')
-
-cat <<EOF
-
-✔ 已生成 $RELEASE_DIR/appcast.xml
-✔ 安装包下载地址（appcast 里写的就是它）：
-     $ENCLOSURE_URL
-
-发布步骤：
-  1. 在 GitHub 建一个 release，tag 填 v$VERSION
-  2. 把下面两个文件作为该 release 的附件上传：
-       - $DMG_NAME      ← 文件名必须和上面这行完全一致（不要改名、不要带空格）
-       - appcast.xml
-  3. 确认 App 里的 SUFeedURL（build.sh）指向这个稳定直链：
-       https://github.com/$REPO/releases/latest/download/appcast.xml
-     （latest/download/appcast.xml 永远指向最新 release 的 appcast，所以 SUFeedURL 不用每次改）
-
-提示：若你换了电脑发版，需先导出私钥（钥匙串 account=ed25519，service=https://sparkle-project.org）：
-  security find-generic-password -s "https://sparkle-project.org" -a "ed25519" -w
-EOF
+feed="$work/archives/appcast.xml"
+xml() { /usr/bin/xmllint --nonet --xpath "$1" "$feed"; }
+item="/rss/channel/item"
+[[ "$(xml "count($item)")" == 1 && "$(xml "count($item/enclosure)")" == 1 ]] || fail "更新条目数异常。"
+sparkle="namespace-uri()='http://www.andymatuschak.org/xml-namespaces/sparkle'"
+value() { xml "string($item/*[$sparkle and local-name()='$1'])"; }
+[[ "$(value shortVersionString)" == "$version" && "$(value version)" == "$build" && "$(value minimumSystemVersion)" == "$minimum" ]] || fail "appcast 版本信息与安装包不符。"
+[[ "$(xml "string($item/enclosure/@url)")" == "$prefix$asset" ]] || fail "下载地址不符。"
+[[ "$(xml "string($item/enclosure/@length)")" == "$(stat -f %z "$archive")" ]] || fail "下载长度不符。"
+sig=$(xml "string($item/enclosure/@*[$sparkle and local-name()='edSignature'])")
+[[ -n "$sig" ]] || fail "缺少 Sparkle 签名。"
+Vendor/bin/sign_update --verify "$archive" "$sig"
+cmp "$source_dmg" "$archive"
+mkdir "$work/verified"
+mv "$archive" "$feed" "$work/verified/"
+mv "$work/verified" "$dest"
+print -r -- "已核验 $version (Build $build)。仅上传 $dest/ 中的 $asset 和 appcast.xml。"
+print -r -- "核对下载地址 $prefix$asset"

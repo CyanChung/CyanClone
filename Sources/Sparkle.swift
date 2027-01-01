@@ -1,302 +1,189 @@
 import SwiftUI
 
-// MARK: - 底栏彩蛋的礼花
+/// 点击时预先生成一轮礼花。相同种子在不同帧率和侧栏宽度下保持同一组轨迹。
+struct SparkleBurst {
+    static let duration = 1.52
+    static let retirement = 0.18
+    let started: Double
+    let sparks: [Spark]
+    private var retired: Double?
 
-/// 第 1、3、5、7、9… 次点 C 的那一下，「星漢燦爛」浮现的同时，在字四周炸一小圈礼花：
-/// 细碎的✦、小圆点和几道短光尾，从字的边缘向外飞散、闪烁，很快就散掉。
-///
-/// 粒子的位置只跟时间有关（`TimelineView` 推进），没有状态残留，所以每次点击都从头播一遍；
-/// `seed` 换一次，角度、远近、配色也跟着换，不会两次一样。
-struct SparkleBurst: View {
-    private let sparks: [SparkleField.Spark]
-    @State private var started = Date()
-
-    /// 等字的淡入走出来一点点再炸，别抢在字前面
-    private static let leadIn: Double = 0.12
-
-    init(seed: Int) {
-        // 粒子只在建视图时算一次：TimelineView 每帧重画，不能每帧都重新撒一遍
-        self.sparks = SparkleField.Spark.burst(seed: seed)
-        _started = State(initialValue: Date())
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
-            SparkleField(sparks: sparks,
-                         time: timeline.date.timeIntervalSince(started) - Self.leadIn)
+    init(seed: Int, started: Double) {
+        self.started = started
+        var rng = SeededRandom(seed: seed)
+        var sparks: [Spark] = []
+        // 三簇向上，两簇向下，每簇的星芒带出四颗细碎光点。
+        for i in 0..<5 {
+            let up = i.isMultiple(of: 2)
+            let x = 0.19 * Double(i - 2) + Double.random(in: -0.035...0.035, using: &rng)
+            let y = up ? -0.33 : 0.34
+            let start = 0.12 + 0.028 * Double(i) + Double.random(in: 0...0.036, using: &rng)
+            for k in -2...2 {
+                let main = k == 0
+                let angle = Double(k) * 0.49 + x * 0.7 + Double.random(in: -0.21...0.21, using: &rng)
+                let distance = (main ? 21 : Double.random(in: 12...23, using: &rng))
+                sparks.append(Spark(
+                    origin: CGPoint(x: x, y: y),
+                    flight: CGPoint(x: sin(angle) * distance, y: cos(angle) * distance * (up ? -1 : 0.71)),
+                    gravity: up ? 7.5 : 3,
+                    delay: start + Double.random(in: 0...0.05, using: &rng),
+                    life: main ? 0.91 : Double.random(in: 0.47...0.84, using: &rng),
+                    size: main ? Double.random(in: 5.8...8.2, using: &rng) : Double.random(in: 1.1...2.4, using: &rng),
+                    phase: Double.random(in: 0...6.28, using: &rng),
+                    tone: main ? 0 : Int.random(in: 0...2, using: &rng), kind: main ? .star : .ember))
+            }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: - 某一时刻的礼花
-
-/// 纯函数式的画面：给定 seed 和时间，就画出那一刻的礼花。
-/// `SparkleBurst` 用 TimelineView 往里喂时间，排版预览稿直接喂固定时刻。
-struct SparkleField: View {
-    var time: Double
-
-    private let sparks: [Spark]
-
-    init(sparks: [Spark], time: Double) {
-        self.time = time
+        // 几颗出现得稍晚的余星沿篆字边缘轻闪，然后陆续熄灭。
+        for i in 0..<7 {
+            let x = 0.16 * Double(i - 3) + Double.random(in: -0.04...0.04, using: &rng)
+            let side = i.isMultiple(of: 2) ? 1.0 : -1.0
+            sparks.append(Spark(
+                origin: CGPoint(x: x, y: 0.46 * side),
+                flight: CGPoint(x: Double.random(in: -4...4, using: &rng), y: side * 4),
+                gravity: 0.8, delay: Double.random(in: 0.28...0.49, using: &rng),
+                life: Double.random(in: 0.72...1, using: &rng), size: Double.random(in: 3.6...6.4, using: &rng),
+                phase: Double.random(in: 0...6.28, using: &rng),
+                tone: i % 3, kind: .twinkle))
+        }
         self.sparks = sparks
     }
 
-    /// 预览稿用：直接给种子，按固定时刻画一张
-    init(seed: Int, time: Double) {
-        self.init(sparks: Spark.burst(seed: seed), time: time)
+    mutating func retire(at time: Double) {
+        if retired == nil { retired = time }
     }
 
-    /// 粒子最长寿命，超过就整片不再画
-    private static let lifespan: Double = 1.6
+    // 新一次点击后，只淡出已经亮起的粒子。
+    func canEmit(_ spark: Spark) -> Bool { retired.map { started + spark.delay <= $0 } ?? true }
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            ZStack {
-                // 字刚冒出来那一下，先亮一小片暖光，再散开
-                flash(in: size)
-                if time > 0 && time < Self.lifespan {
-                    ForEach(sparks) { spark in
-                        particle(spark, at: time, in: size)
-                    }
-                }
-            }
-            .frame(width: size.width, height: size.height)
-        }
-        .allowsHitTesting(false)
+    func strength(at time: Double) -> Double {
+        guard time >= started, time < started + Self.duration else { return 0 }
+        guard let retired else { return 1 }
+        return 1 - BrandMotion.smooth((time - retired) / Self.retirement)
     }
 
-    // MARK: 起手的一团柔光
+    func ended(at time: Double) -> Bool { time >= started && strength(at: time) == 0 }
 
-    @ViewBuilder
-    private func flash(in size: CGSize) -> some View {
-        let k = max(0, 1 - time / 0.42)
-        if k > 0.01 {
-            let w = size.width + 44
-            let h = size.height + 26
-            Ellipse()
-                .fill(RadialGradient(
-                    colors: [palette[0].opacity(0.20 * pow(k, 1.8)), .clear],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: max(w, h) * 0.46))
-                .frame(width: w, height: h)
-                .blur(radius: 4)
-                .position(x: size.width / 2, y: size.height / 2)
-        }
-    }
-
-    // MARK: 画一颗粒子
-
-    @ViewBuilder
-    private func particle(_ spark: Spark, at time: Double, in size: CGSize) -> some View {
-        let p = min(max((time - spark.delay) / spark.life, 0), 1)
-        let ease = CGFloat(1 - pow(1 - p, 2.2))        // 先快后慢，像真的炸开
-        let alpha = opacity(spark, p)
-
-        if alpha > 0.012 {
-            // 出发点在字的边缘，方向朝外，所以粒子是「从字里往外炸」，不是围成一圈
-            let (origin, normal) = borderPoint(spark.t, in: size)
-            let ang = atan2(normal.y, normal.x) + spark.spread
-            let ux = cos(ang), uy = sin(ang)
-            let travel = spark.reach * ease
-            let start = CGPoint(x: origin.x + normal.x * 3.5, y: origin.y + normal.y * 3.5)
-
-            let x = start.x + CGFloat(ux) * travel - CGFloat(uy) * spark.curl * ease
-            let y = start.y + CGFloat(uy) * travel + CGFloat(ux) * spark.curl * ease
-                    - spark.rise * CGFloat(p * p) * 5
-
-            let tone = palette[spark.tone % palette.count]
-            let grow = 0.5 + 0.5 * min(1, p / 0.18)
-            let shrink = 1 - 0.32 * max(0, (p - 0.55) / 0.45)
-            let s = spark.size * CGFloat(grow * shrink)
-
-            Group {
-                switch spark.kind {
-                case .star:
-                    SparkleShape()
-                        .fill(tone.opacity(alpha))
-                        .frame(width: s, height: s)
-                        .rotationEffect(.radians(spark.still
-                                                  ? spark.spin + p * spark.turn
-                                                  : ang + .pi / 2 + spark.spin + p * spark.turn))
-                        .shadow(color: tone.opacity(alpha * 0.45), radius: s * 0.35)
-
-                case .dot:
-                    Circle()
-                        .fill(tone.opacity(alpha * 0.85))
-                        .frame(width: s, height: s)
-
-                case .streak:
-                    // 一小段光尾，落在粒子飞出去的那条线上、略微拖在后面
-                    Capsule()
-                        .fill(tone.opacity(alpha * 0.80))
-                        .frame(width: s * 1.9, height: max(1, s * 0.16))
-                        .rotationEffect(.radians(ang))
-                        .offset(x: -CGFloat(ux) * s * 0.85,
-                                y: -CGFloat(uy) * s * 0.85)
-                }
-            }
-            .position(x: x, y: y)
-        }
-    }
-
-    /// 一颗粒子在 p（0→1）处的不透明度：
-    /// 飞出去的那批越飞越淡；留在字边上的几颗一亮一暗地闪。
-    private func opacity(_ spark: Spark, _ p: Double) -> Double {
-        let fadeIn = min(1, p / 0.12)
-        let fadeOut = pow(max(0, 1 - max(0, (p - 0.26) / 0.74)), 1.65)
-        if spark.still {
-            let pulse = 0.18 + 0.82 * abs(sin(p * 2.6 * Double.pi + spark.phase))
-            return spark.alpha * fadeIn * fadeOut * pulse * 0.92
-        }
-        let twinkle = 0.80 + 0.20 * abs(sin(p * 8.5 + spark.phase))
-        return spark.alpha * fadeIn * fadeOut * twinkle
-    }
-
-    /// 沿字的外框走一圈：给 0…1 的位置，还回那一点和它的朝外法线
-    private func borderPoint(_ t: Double, in size: CGSize) -> (CGPoint, CGPoint) {
-        let w = size.width, h = size.height
-        let total = 2 * (w + h)
-        guard total > 0 else { return (CGPoint(x: 0, y: 0), CGPoint(x: 0, y: -1)) }
-
-        var d = CGFloat(t.truncatingRemainder(dividingBy: 1)) * total
-        if d < w { return (CGPoint(x: d, y: 0), CGPoint(x: 0, y: -1)) }
-        d -= w
-        if d < h { return (CGPoint(x: w, y: d), CGPoint(x: 1, y: 0)) }
-        d -= h
-        if d < w { return (CGPoint(x: w - d, y: h), CGPoint(x: 0, y: 1)) }
-        d -= w
-        return (CGPoint(x: 0, y: h - d), CGPoint(x: -1, y: 0))
-    }
-
-    /// 深色底用亮金 / 奶白，浅色底压深一点，免得在浅灰侧栏上糊成一片
-    private var palette: [Color] {
-        if colorScheme == .dark {
-            return [
-                Color(red: 1.00, green: 0.85, blue: 0.47),
-                Color(red: 0.99, green: 0.72, blue: 0.27),
-                Color(red: 1.00, green: 0.97, blue: 0.87)
-            ]
-        }
-        return [
-            Color(red: 0.87, green: 0.56, blue: 0.10),
-            Color(red: 0.95, green: 0.68, blue: 0.18),
-            Color(red: 0.76, green: 0.47, blue: 0.11)
-        ]
-    }
-}
-
-// MARK: - 一颗粒子的参数
-
-extension SparkleField {
-    struct Spark: Identifiable {
-        enum Kind {
-            case star
-            case dot
-            case streak
-        }
-
-        let id: Int
-        let t: Double          // 在字框边缘上的位置（0…1）
-        let spread: Double     // 偏离法线的角度
-        let reach: CGFloat     // 往外飞多远
-        let size: CGFloat
+    struct Spark {
+        enum Kind { case star, ember, twinkle }
+        let origin: CGPoint
+        let flight: CGPoint
+        let gravity: Double
         let delay: Double
         let life: Double
-        let alpha: Double
-        let rise: CGFloat      // 稍微往上飘一点
-        let spin: Double
-        let turn: Double       // 边飞边转
-        let curl: CGFloat      // 轻微侧偏，别全是直线
+        let size: Double
         let phase: Double
         let tone: Int
         let kind: Kind
-        var still: Bool = false    // true = 不飞，只在字边上闪
 
-        /// 八簇「亮星 + 短光尾 + 碎点」+ 几颗原地闪的星。
-        /// 用黄金比错开，看着随机但在字框上分布均匀；同一个 seed 永远是同一把。
-        static func burst(seed: Int) -> [Spark] {
-            var rng = SeededRandom(seed: seed)
-            let jets = 7
-            let stills = 8
-            var out: [Spark] = []
-            out.reserveCapacity(jets * 3 + stills)
-            var id = 0
+        /// 阻力让粒子先快后慢，重力把轨迹拉成弧线。预留边缘空间，避免窄侧栏截断星芒。
+        func point(_ p: Double, in seal: CGRect, bounds: CGSize) -> CGPoint {
+            let x = seal.midX + origin.x * seal.width
+            let y = seal.midY + origin.y * seal.height
+            let dx = min(bounds.width - 5 - x, max(56 - x, flight.x))
+            let dy = min(bounds.height - 5 - gravity - y, max(5 - y, flight.y))
+            let travel = 1 - pow(1 - p, 3)
+            return CGPoint(x: x + dx * travel, y: y + dy * travel + gravity * p * p)
+        }
 
-            for j in 0..<jets {
-                let t = (Double(j) * 0.618 + 0.13).truncatingRemainder(dividingBy: 1)
-                    + Double.random(in: -0.02...0.02, using: &rng)
-                let spread = Double.random(in: -0.13...0.13, using: &rng)
-                let delay = Double.random(in: 0...0.07, using: &rng)
+        func opacity(_ p: Double) -> Double {
+            guard p > 0, p < 1 else { return 0 }
+            let afterglow = kind == .twinkle
+            let rise = BrandMotion.smooth(p / (afterglow ? 0.2 : 0.09))
+            let fade = 1 - BrandMotion.smooth((p - 0.23) / 0.77)
+            let glint = afterglow ? 0.62 + 0.38 * sin(11 * p + phase) : 0.92 + 0.08 * sin(9 * p + phase)
+            return rise * fade * glint
+        }
+    }
+}
 
-                // 同一簇里的三颗：主星最远，光尾在中间，碎点贴着字边
-                for k in 0..<3 {
-                    let kind: Kind = k == 0 ? .star : (k == 1 ? .streak : .dot)
-                    let size: CGFloat
-                    switch kind {
-                    case .star:   size = CGFloat(Double.random(in: 5.6...9.0, using: &rng))
-                    case .streak: size = CGFloat(Double.random(in: 4.5...7.0, using: &rng))
-                    case .dot:    size = CGFloat(Double.random(in: 1.8...3.0, using: &rng))
+/// 整片礼花只用一层画布。尾迹取同一颗粒子稍早的位置，帧率改变时长度不变。
+struct SparkleField: View {
+    let bursts: [SparkleBurst]
+    let time: Double
+    let center: CGPoint
+    let seal: CGSize
+    @Environment(\.colorScheme) private var scheme
+
+    private static let bright = [Color(red: 1, green: 0.85, blue: 0.47),
+                                 Color(red: 1, green: 0.65, blue: 0.22),
+                                 Color(red: 1, green: 0.97, blue: 0.84)]
+    private static let dark = [Color(red: 0.86, green: 0.49, blue: 0.05),
+                               Color(red: 0.95, green: 0.64, blue: 0.11),
+                               Color(red: 0.69, green: 0.36, blue: 0.06)]
+    private static let star = SparkleShape().path(in: CGRect(x: -0.5, y: -0.5, width: 1, height: 1))
+
+    var body: some View {
+        let colors = scheme == .dark ? Self.bright : Self.dark
+        let rect = CGRect(x: center.x - seal.width / 2, y: center.y - seal.height / 2,
+                          width: seal.width, height: seal.height)
+        Canvas { context, size in
+            for burst in bursts {
+                let age = time - burst.started
+                let strength = burst.strength(at: time)
+                guard strength > 0 else { continue }
+                var layer = context
+                layer.opacity = strength
+                ignition(layer, age: age, rect: rect, color: colors[0])
+                for spark in burst.sparks where burst.canEmit(spark) {
+                    let p = (age - spark.delay) / spark.life
+                    let alpha = spark.opacity(p)
+                    guard alpha > 0.005 else { continue }
+                    let at = spark.point(p, in: rect, bounds: size)
+                    let tone = colors[spark.tone]
+                    let diameter = spark.size * (0.64 + 0.36 * alpha)
+                    var ink = layer
+                    ink.opacity *= alpha
+                    if spark.kind != .twinkle && p < 0.58 {
+                        let past = spark.point(max(0, p - 0.079 / spark.life), in: rect, bounds: size)
+                        trail(ink, from: past, to: at, color: tone, width: spark.kind == .star ? 1.25 : 0.85)
                     }
-                    let reach: CGFloat
-                    switch k {
-                    case 0:  reach = CGFloat(Double.random(in: 11...18, using: &rng))
-                    case 1:  reach = CGFloat(Double.random(in: 4...9, using: &rng))
-                    default: reach = CGFloat(Double.random(in: 1...3, using: &rng))
+                    if spark.kind == .ember {
+                        let dot = CGRect(x: at.x - diameter / 2, y: at.y - diameter / 2, width: diameter, height: diameter)
+                        ink.fill(Path(ellipseIn: dot), with: .color(tone))
+                    } else {
+                        let angle = 0.34 * sin(spark.phase) + 1.08 * p
+                        star(ink, at: at, diameter: diameter, rotation: angle, color: tone)
                     }
-
-                    out.append(Spark(
-                        id: id,
-                        t: t + Double.random(in: -0.012...0.012, using: &rng),
-                        spread: spread + Double.random(in: -0.07...0.07, using: &rng),
-                        reach: reach,
-                        size: size,
-                        delay: delay + Double.random(in: 0...0.10, using: &rng),
-                        life: Double.random(in: 0.82...1.12, using: &rng),
-                        alpha: Double.random(in: 0.82...1.0, using: &rng),
-                        rise: CGFloat(Double.random(in: 0.1...0.7, using: &rng)),
-                        spin: Double.random(in: -0.22...0.22, using: &rng),
-                        turn: Double.random(in: -0.5...0.5, using: &rng),
-                        curl: CGFloat(Double.random(in: -2.5...2.5, using: &rng)),
-                        phase: Double.random(in: 0...(2 * Double.pi), using: &rng),
-                        tone: Int.random(in: 0...2, using: &rng),
-                        kind: kind))
-                    id += 1
                 }
             }
-
-            // 贴着字边一亮一暗的那几颗，负责「闪」
-            for j in 0..<stills {
-                let t = (Double(j) * 0.618 + 0.55).truncatingRemainder(dividingBy: 1)
-                    + Double.random(in: -0.02...0.02, using: &rng)
-                out.append(Spark(
-                    id: id,
-                    t: t,
-                    spread: Double.random(in: -0.25...0.25, using: &rng),
-                    reach: CGFloat(Double.random(in: 0.5...3, using: &rng)),
-                    size: CGFloat(Double.random(in: 4.5...6.8, using: &rng)),
-                    delay: Double.random(in: 0.02...0.20, using: &rng),
-                    life: Double.random(in: 1.0...1.45, using: &rng),
-                    alpha: Double.random(in: 0.80...1.0, using: &rng),
-                    rise: 0,
-                    spin: Double.random(in: 0...(2 * Double.pi), using: &rng),
-                    turn: Double.random(in: -0.5...0.5, using: &rng),
-                    curl: 0,
-                    phase: Double.random(in: 0...(2 * Double.pi), using: &rng),
-                    tone: Int.random(in: 0...2, using: &rng),
-                    kind: .star,
-                    still: true))
-                id += 1
-            }
-
-            return out
         }
+    }
+
+    /// 标记上的一点亮光划过短弧，在篆字左上方引出第一簇礼花。
+    private func ignition(_ context: GraphicsContext, age: Double, rect: CGRect, color: Color) {
+        guard age >= 0, age < 0.285 else { return }
+        func point(_ t: Double) -> CGPoint {
+            let p = BrandMotion.smooth(t / 0.23)
+            return CGPoint(x: 48 + (rect.minX + 0.10 * rect.width - 48) * p,
+                           y: 22 + (rect.minY + 4 - 22) * p - 10 * sin(.pi * p))
+        }
+        var ink = context
+        ink.opacity *= BrandMotion.smooth(age / 0.045) * (1 - BrandMotion.smooth((age - 0.14) / 0.145))
+        let tip = point(age)
+        trail(ink, from: point(age - 0.037), to: tip, color: color, width: 1.4)
+        star(ink, at: tip, diameter: 7.5, rotation: age * 4, color: color)
+    }
+
+    private func trail(_ context: GraphicsContext, from: CGPoint, to: CGPoint, color: Color, width: CGFloat) {
+        guard hypot(to.x - from.x, to.y - from.y) > 0.5 else { return }
+        var path = Path()
+        path.move(to: from)
+        path.addLine(to: to)
+        let colors = Gradient(colors: [color.opacity(0), color.opacity(0.8)])
+        context.stroke(path, with: .linearGradient(colors, startPoint: from, endPoint: to),
+                       style: StrokeStyle(lineWidth: width, lineCap: .round))
+    }
+
+    private func star(_ context: GraphicsContext, at point: CGPoint, diameter: Double,
+                      rotation: Double, color: Color) {
+        var ink = context
+        ink.translateBy(x: point.x, y: point.y)
+        ink.rotate(by: .radians(rotation))
+        ink.scaleBy(x: diameter, y: diameter)
+        let halo = Gradient(colors: [color.opacity(0.43), color.opacity(0)])
+        ink.fill(Path(ellipseIn: CGRect(x: -0.88, y: -0.88, width: 1.76, height: 1.76)),
+                 with: .radialGradient(halo, center: .zero, startRadius: 0, endRadius: 0.88))
+        ink.fill(Self.star, with: .color(color))
     }
 }
 

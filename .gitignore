@@ -3,8 +3,10 @@
 
 # 构建产物
 Cyan Clone.app/
+Cyan Clone Trial.app/
 Cyan-Clone.dmg
 Cyan-Clone.zip
+Cyan-Clone-Trial.zip
 Cyan-Clone-release-kit.zip
 
 # 发布与开发产物（本地生成，不入库）
@@ -23,3 +25,22 @@ PUBLISH.md
 
 # 临时导出
 exports/
+*.cclibrary/
+
+# 隔离测试、私有工作库、迁移文件与签名材料
+/work/
+*.cclibrary
+*.cyan
+*.sqlite
+*.sqlite-*
+index.json
+index.previous.json
+LibraryLocation.plist
+*.pem
+*.key
+*.p12
+*.p8
+.env
+.env.*
+*.dmg
+*.log

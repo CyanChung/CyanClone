@@ -1,164 +1,217 @@
 import SwiftUI
 import AppKit
 
+private enum SidebarDestination: Hashable {
+    case pool
+    case volume(Volume.ID)
+}
+
 struct SidebarView: View {
     @EnvironmentObject var lib: LibraryStore
 
-    private var selectionBinding: Binding<Volume.ID?> {
+    // 硬盘池也参与原生列表选择。保留上次浏览的盘和路径，只高亮当前页面。
+    private var selectionBinding: Binding<SidebarDestination?> {
         Binding(
-            get: { lib.selectedVolumeID },
-            set: { lib.selectVolume($0) }
+            get: {
+                if lib.screen == .pool { return .pool }
+                return lib.selectedVolumeID.map(SidebarDestination.volume)
+            },
+            set: { destination in
+                switch destination {
+                case .pool: lib.showPool()
+                case .volume(let id): lib.selectVolume(id)
+                case nil: break
+                }
+            }
         )
     }
 
     var body: some View {
         VStack(spacing: 0) {
             List(selection: selectionBinding) {
-            Section {
-                navRow(title: "硬盘池",
-                       symbol: "circle.grid.2x2.fill",
-                       active: lib.screen == .pool,
-                       trailing: "\(lib.volumes.count)") {
-                    lib.showPool()
+                Section {
+                    Button { lib.showPool() } label: {
+                        SidebarPoolLabel(count: lib.volumes.count, selected: lib.screen == .pool)
+                    }
+                    .buttonStyle(.plain)
+                    .tag(SidebarDestination.pool)
+                    .accessibilityLabel("硬盘池，共 \(lib.volumes.count) 份索引")
                 }
-            }
 
-            Section {
-                ForEach(lib.volumes) { volume in
-                    row(for: volume)
-                        .tag(volume.id)
-                        .contextMenu {
-                            Button("浏览") { lib.openVolume(volume) }
-                            Button("重命名显示名称…") { lib.promptRename(volume) }
-                            if volume.hasCustomName {
-                                Button("恢复原名「\(volume.name)」") { lib.renameVolume(volume, to: "") }
+                Section {
+                    ForEach(lib.volumes) { volume in
+                        let online = lib.isMounted(volume)
+                        SidebarVolumeLabel(volume: volume, online: online,
+                                           selected: lib.screen == .browser && lib.selectedVolumeID == volume.id)
+                            .tag(SidebarDestination.volume(volume.id))
+                            .contextMenu {
+                                DriveActions(source: PoolSource(volume: volume, online: online))
                             }
-                            Button("更新索引（\(volume.maxDepth) 级）") { lib.rescan(volume) }
-                            Button("更改索引深度…") { lib.promptScanDepth(for: volume) }
-                            Divider()
-                            Button("在 Finder 中显示") {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: volume.path))
+                    }
+                    if lib.volumes.isEmpty {
+                        Text("还没有硬盘")
+                            .font(.system(size: 12)).foregroundStyle(PoolInk.muted)
+                            .selectionDisabled()
+                    }
+                } header: {
+                    HStack {
+                        Text("已索引")
+                        if !lib.volumes.isEmpty {
+                            Button {
+                                lib.showingDriveSwitcher = true
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .frame(width: 21, height: 18)
+                                    .contentShape(Rectangle())
                             }
-                            Button("移除索引", role: .destructive) { lib.removeVolume(volume) }
+                            .buttonStyle(.plain)
+                            .disabled(!lib.canSwitchDrives)
+                            .help("快速切换硬盘（⌘K）")
+                            .accessibilityLabel("快速切换硬盘")
                         }
+                        Spacer(minLength: 4)
+                        if !lib.volumes.isEmpty { Text("项目数") }
+                    }
+                    .padding(.leading, 2).padding(.trailing, 14)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(PoolInk.muted)
                 }
-                if lib.volumes.isEmpty {
-                    Text("还没有硬盘")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 2)
-                }
-            } header: {
-                Text("硬盘")
-            }
 
-            if !lib.mountedUnindexed.isEmpty {
-                Section("已挂载 · 未索引") {
-                    ForEach(lib.mountedUnindexed, id: \.url.path) { item in
-                        Button {
-                            lib.startScan(url: item.url)
-                        } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: "externaldrive.badge.plus")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.secondary)
-                                Text(item.name)
-                                    .font(.system(size: 12.5))
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("扫描")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.tertiary)
+                let unindexed = lib.mountedUnindexed
+                if !unindexed.isEmpty {
+                    Section {
+                        ForEach(unindexed) { item in
+                            Button { lib.startScan(url: item.url) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "externaldrive.badge.plus")
+                                        .font(.system(size: 14)).frame(width: 18)
+                                        .foregroundStyle(PoolInk.secondary)
+                                    Text(item.name)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .lineLimit(1).truncationMode(.middle)
+                                        .foregroundStyle(SidebarInk.title)
+                                    Spacer(minLength: 2)
+                                    Text("扫描")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(PoolInk.focus)
+                                }
+                                .frame(minHeight: 25).contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .selectionDisabled()
+                            .help("扫描 \(item.name)\n\(item.url.path)")
                         }
-                        .buttonStyle(.plain)
+                    } header: {
+                        Text("已挂载 · 未索引")
+                            .padding(.leading, 2)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(PoolInk.muted)
                     }
                 }
-            }
 
-            Section {
-                Button {
-                    lib.chooseVolumesToScan()
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "plus.circle")
-                            .font(.system(size: 12))
-                        Text("添加硬盘…")
-                            .font(.system(size: 12.5))
+                Section {
+                    Button { lib.chooseVolumesToScan() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "plus.circle").frame(width: 18)
+                            Text("添加硬盘…")
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(PoolInk.focus)
+                        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
                 }
-                .buttonStyle(.plain)
-            }
             }
             .listStyle(.sidebar)
+            .environment(\.defaultMinListRowHeight, 28)
 
-            Divider()
-                .opacity(0.5)
-
+            Divider().opacity(0.5)
             BrandFooter()
         }
     }
+}
 
-    private func navRow(title: String,
-                        symbol: String,
-                        active: Bool,
-                        trailing: String,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12))
-                    .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                    .frame(width: 16)
-                Text(title)
-                    .font(.system(size: 12.5))
-                Spacer(minLength: 4)
-                if !trailing.isEmpty {
-                    Text(trailing)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .listRowBackground(active ? Color.accentColor.opacity(0.16) : Color.clear)
-    }
+private enum SidebarInk {
+    // 默认的侧栏前景色在非活跃窗口中过淡，尤其是离线索引仍然可用时。
+    static let title = PoolInk.ink(0x252B33, 0xE7EAF0)
+    static let number = PoolInk.ink(0x637080, 0xA1ABB9)
+}
 
-    @ViewBuilder
-    private func row(for volume: Volume) -> some View {
-        HStack(spacing: 7) {
-            Image(nsImage: IconProvider.shared.sidebarImage(for: volume))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 16, height: 16)
+private struct SidebarPoolLabel: View {
+    let count: Int
+    let selected: Bool
+    @Environment(\.backgroundProminence) private var prominence
 
-            VStack(alignment: .leading, spacing: 0) {
-                Text(volume.displayName)
-                    .font(.system(size: 12.5))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text("\(volume.scope.title) · \(Fmt.count(volume.itemCount)) 项 · \(volume.depthText)")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-            }
-
+    var body: some View {
+        let emphasized = prominence == .increased
+        HStack(spacing: 8) {
+            Image(systemName: "circle.grid.2x2.fill")
+                .font(.system(size: 13)).frame(width: 18)
+                .foregroundStyle(emphasized ? Color.white : PoolInk.accent)
+            Text("硬盘池")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(emphasized ? Color.white : SidebarInk.title)
             Spacer(minLength: 4)
-
-            if !lib.isMounted(volume) {
-                Image(systemName: "eject")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-                    .help("未挂载，仅可浏览索引")
-            }
+            Text(Fmt.count(count))
+                .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(emphasized ? .white : selected ? PoolInk.focus : PoolInk.muted)
+                .padding(.horizontal, 7).frame(height: 18)
+                .background(Capsule().fill(emphasized ? Color.white.opacity(0.18) : PoolInk.accent.opacity(0.11)))
         }
-        .padding(.vertical, 1)
-        .help(sidebarHelp(for: volume))
+        .frame(minHeight: 29).contentShape(Rectangle())
+    }
+}
+
+private struct SidebarVolumeLabel: View {
+    let volume: Volume
+    let online: Bool
+    let selected: Bool
+    @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let emphasized = prominence == .increased
+        let number = Fmt.count(volume.itemCount)
+        HStack(spacing: 8) {
+            Image(systemName: volume.isDevice ? (online ? "externaldrive.fill" : "externaldrive") :
+                                                (online ? "folder.fill" : "folder"))
+                .font(.system(size: 14))
+                .foregroundStyle(emphasized ? Color.white : online ? PoolInk.accent : SidebarInk.number)
+                .frame(width: 18, height: 18)
+                .overlay(alignment: .bottomTrailing) {
+                    if online {
+                        Circle().fill(Color(poolRGB: 0x21C583))
+                            .overlay(Circle().strokeBorder(PoolInk.surface, lineWidth: 1))
+                            .frame(width: 7, height: 7).offset(x: 2, y: 1)
+                    }
+                }
+                .accessibilityHidden(true)
+            Text(volume.displayName)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(emphasized ? Color.white : SidebarInk.title)
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(number)
+                .font(.system(size: 11, weight: .regular, design: .rounded)).monospacedDigit()
+                .foregroundStyle(emphasized ? Color.white : contrast == .increased ? SidebarInk.title : SidebarInk.number)
+                .fixedSize()
+        }
+        .frame(minHeight: 24).contentShape(Rectangle())
+        .help(tooltip(number))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(volume.displayName)，\(online ? "在线" : "离线")，\(volume.scope.title)")
+        .accessibilityValue("\(number) 项，索引深度 \(volume.depthText)\(volume.root.partial ? "，部分索引" : "")")
+        .accessibilityHint(volume.path)
     }
 
-    private func sidebarHelp(for volume: Volume) -> String {
-        var lines: [String] = [volume.displayName]
-        if volume.hasCustomName { lines.append("原名：\(volume.name)") }
+    private func tooltip(_ number: String) -> String {
+        var lines = [volume.displayName]
+        if volume.hasCustomName { lines.append("原名 \(volume.name)") }
+        lines.append("\(online ? "在线" : "离线") · \(volume.scope.title) · \(number) 项 · 深度 \(volume.depthText)")
+        if volume.root.partial { lines.append("部分索引，仅统计已读取的项目") }
         if !volume.deviceSummary.isEmpty { lines.append(volume.deviceSummary) }
         lines.append(volume.path)
         return lines.joined(separator: "\n")
@@ -167,92 +220,49 @@ struct SidebarView: View {
 
 // MARK: - 侧栏底栏：小 C + 彩蛋
 
-/// 左边一个 C：点一下在月亮 / 星芒 / 太阳里随机换一个，并轻轻弹一下。
-/// 中间空白处每次点击浮现「星漢燦爛」（小篆，3 秒淡出）；
-/// 第 1、3、5、7、9… 次（奇数次）点击，字四周会炸一小圈金色礼花，偶数次只有字。
 struct BrandFooter: View {
-    @EnvironmentObject var lib: LibraryStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+    @State private var motion = BrandMotion(variant:
+        BrandVariant(rawValue: UserDefaults.standard.string(forKey: "BrandVariant") ?? "") ?? .star)
+    @State private var ticking = false
 
-    @State private var bounceTrigger = 0
-    @State private var clickCount = 0
-    @State private var eggVisible = false
-    @State private var fadeTask: Task<Void, Never>? = nil
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     var body: some View {
-        // 侧栏宽度是可拖动的，彩蛋的尺寸得按实际宽度算：
-        // 用 GeometryReader 读出这一行的宽度，再反推小篆能占多高（宽高比固定，绝不压扁）。
         GeometryReader { geo in
-            row(width: geo.size.width)
+            TimelineView(.animation(paused: !ticking || phase == .background)) { _ in
+                BrandMotionFrame(motion: motion, time: now, width: geo.size.width,
+                                 reduceMotion: reduceMotion, tap: tap)
+            }
         }
-        // 高度必须等于内容自然高度（42 的 C + 上下各 5 的命中留白 + 上下各 6 的呼吸），
-        // 写小了整行会被垂直挤压，C 和小篆就一起往下坠、贴着窗口底边。
         .frame(height: 64)
-    }
-
-    /// 小篆能用的字高：减掉 C、版本号、间距和内边距，剩下的宽度除以宽高比
-    private func sealHeight(for width: CGFloat) -> CGFloat {
-        let reserved: CGFloat = 52 + 12 + 20   // C 块 + 两处间距 + 左右内边距
-        let room = max(0, width - reserved)
-        return min(32, max(15, room / SealArt.aspect))
-    }
-
-    private func row(width: CGFloat) -> some View {
-        HStack(spacing: 6) {
-            Button { tap() } label: {
-                PhaseAnimator([1.0, 1.18, 0.97, 1.0], trigger: bounceTrigger) { scale in
-                    BrandMark(variant: lib.brandVariant, compact: true)
-                        .frame(width: 42, height: 42)
-                        .scaleEffect(scale)
-                } animation: { _ in
-                    .spring(response: 0.22, dampingFraction: 0.55)
-                }
-                .padding(5)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .opacity(0.65)
-            .help("现在是「\(lib.brandVariant.title)」· 点击随机换一个")
-
-            Spacer(minLength: 0)
-
-            if eggVisible {
-                // 星漢燦爛：用设计给的描线稿，字高随侧栏宽度伸缩
-                SealArt.Stars(height: sealHeight(for: width),
-                              color: Color.primary.opacity(0.78))
-                    .overlay {
-                        // 奇数次点击（第 1、3、5… 次）才放大礼花，偶数次只出字
-                        if clickCount % 2 == 1 {
-                            SparkleBurst(seed: clickCount)
-                        }
-                    }
-                    .id(clickCount)               // 同样的文字也要重新播淡入
-                    .transition(.opacity)
-            }
-
-            Spacer(minLength: 0)
-
+        .task(id: motion.clickCount) {
+            guard let start = motion.started else { return }
+            // 小篆静止时暂停逐帧绘制。下一次点击或离开侧栏会自动取消本次等待。
+            do {
+                ticking = true
+                try await wait(until: start + motion.settledAfter)
+                ticking = false
+                try await wait(until: start + BrandMotion.fadeStart)
+                ticking = true
+                try await wait(until: start + BrandMotion.duration)
+                motion.finish()
+                ticking = false
+            } catch { /* 下一次点击已接管播放 */ }
         }
-        .frame(maxHeight: .infinity)      // 整行在底栏里垂直居中，不靠上下 padding 顶
-        .padding(.horizontal, 10)
-        .animation(.easeInOut(duration: 0.35), value: eggVisible)
-        .animation(.easeInOut(duration: 0.35), value: clickCount)
+    }
+
+    private func wait(until target: TimeInterval) async throws {
+        try await Task.sleep(for: .seconds(max(0, target - now)))
+        try Task.checkCancellation()
     }
 
     private func tap() {
-        let others = BrandVariant.allCases.filter { $0 != lib.brandVariant }
-        if let next = others.randomElement() {
-            lib.setBrandVariant(next)
-            bounceTrigger += 1
-        }
-
-        clickCount += 1
-        eggVisible = true
-
-        fadeTask?.cancel()
-        fadeTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if !Task.isCancelled { eggVisible = false }
-        }
+        let others = BrandVariant.allCases.filter { $0 != motion.variant }
+        guard let next = others.randomElement() else { return }
+        motion.tap(to: next, at: now, reduceMotion: reduceMotion)
+        ticking = true
+        UserDefaults.standard.set(next.rawValue, forKey: "BrandVariant")
     }
-
 }
